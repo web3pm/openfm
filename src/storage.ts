@@ -12,6 +12,10 @@ export interface Settings {
   apiKey: string;
   model: string;
   lastMood: Mood | null;
+  /** Tracks end after 6–8 minutes and the next one crossfades in. Off = one track forever. */
+  autoAdvance: boolean;
+  /** Sound picked on the home page; 'auto' = each mood's own default/last-used genre. */
+  preferredGenre: Genre | 'auto';
 }
 
 export interface LibraryItem {
@@ -33,6 +37,8 @@ export const DEFAULT_SETTINGS: Settings = {
   apiKey: '',
   model: 'claude-opus-5-5',
   lastMood: null,
+  autoAdvance: true,
+  preferredGenre: 'auto',
 };
 
 function read<T>(key: string, fallback: T): T {

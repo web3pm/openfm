@@ -1,6 +1,6 @@
 import './styles.css';
 import promptText from '../prompts/track-recipe-prompt.md?raw';
-import { Engine, renderOffline, type NeuralLevel } from './audio/engine';
+import { ADVANCE_CROSSFADE, describeForm, Engine, renderOffline, type NeuralLevel } from './audio/engine';
 import { randomSeed } from './audio/rng';
 import { encodeShare, parseRecipeText } from './recipe/parse';
 import { describeRecipe, generateRecipe, GENRE_LABEL, MOOD_INFO } from './recipe/presets';
@@ -60,10 +60,11 @@ let historyIdx = -1;
 let timerRemaining = 0; // ms; 0 = no timer
 let timerEndingFade = false;
 
-const engine = new Engine({ onStateChange: () => syncPlaying() });
+const engine = new Engine({ onStateChange: () => syncPlaying(), onTrackEnding: () => nextTrack({ auto: true }) });
 engine.setVolume(settings.volume);
 engine.setNeuralLevel(settings.neural);
 engine.setBinaural(settings.binaural);
+engine.setAutoAdvance(settings.autoAdvance);
 
 const persist = () => saveSettings(settings);
 
@@ -114,6 +115,13 @@ function renderLibrary() {
       <button class="icon-btn" data-act="delete" aria-label="Remove" title="Remove"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>
     </div>`;
   }).join('');
+}
+
+function renderStyles() {
+  const opts: (Genre | 'auto')[] = ['auto', 'house', 'electronic', 'ambient', 'lofi', 'cinematic'];
+  $('#styles').innerHTML = opts.map((g) => `<button role="radio" data-action="style" data-genre="${g}" aria-checked="${settings.preferredGenre === g}">${g === 'auto' ? 'Auto' : GENRE_LABEL[g]}</button>`).join('');
+  const hint = settings.preferredGenre === 'auto' ? 'Each mood uses its own best-fitting sound.' : `Every mood plays ${GENRE_LABEL[settings.preferredGenre]}. Sleep & Meditate stay drum-free.`;
+  $('#style-hint').textContent = hint;
 }
 
 function renderGenres() {
@@ -201,8 +209,8 @@ async function startPlayback() {
 }
 
 /** Switch to a recipe (crossfading if something is playing) and start playback. */
-async function playRecipe(recipe: Recipe, opts: { custom?: boolean; open?: boolean; pushHistory?: boolean; autoplay?: boolean } = {}) {
-  const { custom = false, open = true, pushHistory = true, autoplay = true } = opts;
+async function playRecipe(recipe: Recipe, opts: { custom?: boolean; open?: boolean; pushHistory?: boolean; autoplay?: boolean; crossfade?: number } = {}) {
+  const { custom = false, open = true, pushHistory = true, autoplay = true, crossfade = 4 } = opts;
   current = recipe;
   isCustom = custom;
   if (pushHistory) {
@@ -212,7 +220,7 @@ async function playRecipe(recipe: Recipe, opts: { custom?: boolean; open?: boole
     historyIdx = trackHistory.length - 1;
   }
   applyTheme(recipe.mood);
-  await engine.load(recipe);
+  await engine.load(recipe, { crossfade });
   syncNowPlaying();
   if (open) openPlayer();
   if (autoplay && !engine.playing) await startPlayback();
@@ -223,24 +231,34 @@ async function playRecipe(recipe: Recipe, opts: { custom?: boolean; open?: boole
 function playMood(mood: Mood) {
   settings.lastMood = mood;
   persist();
-  const genre = settings.genreByMood[mood] ?? MOOD_INFO[mood].defaultGenre;
+  const genre = settings.preferredGenre !== 'auto' ? settings.preferredGenre : settings.genreByMood[mood] ?? MOOD_INFO[mood].defaultGenre;
   void playRecipe(generateRecipe(mood, genre, randomSeed()));
 }
 
-function nextTrack() {
+/** "Neon Rain" → "Neon Rain II" → "Neon Rain III"… for variations of a custom track. */
+function variationTitle(title: string) {
+  const numerals = ['II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'];
+  const m = title.match(/^(.*) (II|III|IV|V|VI|VII|VIII|IX|X)$/);
+  const baseTitle = m ? m[1] : title;
+  const i = m ? numerals.indexOf(m[2]) + 1 : 0;
+  return i < numerals.length ? `${baseTitle} ${numerals[i]}` : baseTitle;
+}
+
+function nextTrack({ auto = false }: { auto?: boolean } = {}) {
   if (!current) return;
-  if (historyIdx < trackHistory.length - 1) {
+  const crossfade = auto ? ADVANCE_CROSSFADE : 4;
+  if (!auto && historyIdx < trackHistory.length - 1) {
     historyIdx++;
     const h = trackHistory[historyIdx];
     void playRecipe(h.recipe, { custom: h.custom, open: false, pushHistory: false });
     return;
   }
   if (isCustom) {
-    // Same recipe, new seed: a fresh variation that keeps the custom sound.
-    void playRecipe({ ...current, seed: randomSeed() }, { custom: true, open: false });
-    toast('New variation');
+    // Same recipe, new seed: a fresh take that keeps the custom sound.
+    void playRecipe({ ...current, seed: randomSeed(), title: variationTitle(current.title) }, { custom: true, open: false, crossfade });
+    if (!auto) toast('New variation');
   } else {
-    void playRecipe(generateRecipe(current.mood, current.genre, randomSeed()), { open: false });
+    void playRecipe(generateRecipe(current.mood, current.genre, randomSeed()), { open: false, crossfade });
   }
 }
 
@@ -282,6 +300,27 @@ function shareLink(r: Recipe) {
   url.hash = `r=${encodeShare(r)}`;
   return url.toString();
 }
+
+// --------------------------------------------------------------- progress --
+const SECTION_LABEL: Record<string, string> = { intro: 'Intro', groove: 'Groove', lift: 'Lift', break: 'Breakdown', build: 'Build', peak: 'Peak', outro: 'Outro' };
+
+function syncProgress() {
+  const p = engine.progress;
+  const bar = $('#progress');
+  if (!p || !current) {
+    bar.hidden = true;
+    return;
+  }
+  bar.hidden = false;
+  const frac = p.looping ? 0 : Math.min(1, p.elapsed / p.duration);
+  $('#prog-fill').style.width = `${(frac * 100).toFixed(2)}%`;
+  $('#m-prog').style.width = `${(frac * 100).toFixed(2)}%`;
+  $('#prog-elapsed').textContent = fmtTime(p.elapsed * 1000);
+  $('#prog-total').textContent = p.looping ? '∞' : fmtTime(p.duration * 1000);
+  $('#prog-section').textContent = SECTION_LABEL[p.section] ?? '';
+  bar.classList.toggle('looping', p.looping);
+}
+setInterval(syncProgress, 500);
 
 // ------------------------------------------------------------------ timer --
 const TIMER_OPTIONS = [0, 15, 25, 45, 60, 90, 120, 240];
@@ -491,7 +530,7 @@ document.addEventListener('click', (e) => {
     return;
   }
 
-  const genreEl = target.closest<HTMLElement>('[data-genre]');
+  const genreEl = target.closest<HTMLElement>('#genres [data-genre]');
   if (genreEl && current) {
     const genre = genreEl.dataset.genre as Genre;
     settings.genreByMood[current.mood] = genre;
@@ -543,6 +582,12 @@ document.addEventListener('click', (e) => {
     case 'expand': openPlayer(); break;
     case 'toggle': void togglePlay(); break;
     case 'next': nextTrack(); break;
+    case 'style': {
+      settings.preferredGenre = actionEl.dataset.genre as Genre | 'auto';
+      persist();
+      renderStyles();
+      break;
+    }
     case 'prev': prevTrack(); break;
     case 'save': saveCurrent('saved'); break;
     case 'share': if (current) void copy(shareLink(current), 'Share link copied'); break;
@@ -574,11 +619,22 @@ vol.addEventListener('input', () => {
   persist();
 });
 
+const autoAdv = $<HTMLInputElement>('#autoadvance');
+autoAdv.checked = settings.autoAdvance;
+autoAdv.addEventListener('change', () => {
+  settings.autoAdvance = autoAdv.checked;
+  engine.setAutoAdvance(settings.autoAdvance);
+  persist();
+  syncProgress();
+  toast(settings.autoAdvance ? 'Tracks end after 6–8 min and the next one fades in' : 'This track will keep playing');
+});
+
 const binaural = $<HTMLInputElement>('#binaural');
 binaural.checked = settings.binaural;
 binaural.addEventListener('change', () => {
   settings.binaural = binaural.checked;
   engine.setBinaural(settings.binaural);
+engine.setAutoAdvance(settings.autoAdvance);
   persist();
   if (settings.binaural) toast('Binaural beat on: use headphones');
 });
@@ -720,6 +776,7 @@ function loadFromHash() {
 
 // ------------------------------------------------------------------- init --
 greeting();
+renderStyles();
 renderMoods();
 renderLibrary();
 syncNeural();
@@ -734,4 +791,4 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
 }
 
 // Expose for debugging / automated smoke tests.
-Object.assign(window, { openfm: { engine, get current() { return current; }, playMood, playRecipe, renderOffline, generateRecipe } });
+Object.assign(window, { openfm: { engine, get current() { return current; }, playMood, playRecipe, renderOffline, generateRecipe, describeForm } });

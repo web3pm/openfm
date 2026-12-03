@@ -4,8 +4,8 @@
 
 - 🎧 **7 moods:** Focus, Deep Work, Creative Flow, Relax, Meditate, Sleep, Energize
 - 🧠 **Neural effect:** tempo-locked amplitude modulation in the beta, alpha, theta or delta band, at Off / Low / Med / High intensity, plus optional binaural beats
-- 🎛️ **4 genres:** Electronic, Ambient, Lo-fi, Cinematic
-- ♾️ **Generated, not looped:** pads, bass, arps, melody, drums and ambient textures evolve for as long as you listen
+- 🎛️ **5 sounds:** Melodic House (deep, Booka Shade-style), Electronic, Ambient, Lo-fi, Cinematic. Pick one per mood in the player, or one for everything on the home page.
+- 🎼 **Arranged like real tracks:** every track runs 6–8 minutes with an intro, grooves, lifts, breakdowns and an outro, then the next one crossfades in. Toggle *Auto-next* off to keep one track going forever.
 - ✨ **AI-composed tracks:** describe a vibe and your AI writes a *track recipe* you paste in (or generate in-app with your own Claude API key)
 - ⏱️ Session timer with gentle fade-out, saved tracks, share links, media keys, installable PWA, offline support
 - 🔒 **No login, no tracking:** everything is stored in your browser
@@ -79,8 +79,9 @@ See the prompt file for every field and allowed value. Click **`</>`** in the pl
 src/
   audio/
     engine.ts       AudioContext, master bus (compressor + limiter), worker clock, crossfades, offline render
-    session.ts      One track: sequencer, arrangement, effects (convolution reverb, ping-pong delay), neural AM
-    instruments.ts  Synth voices: pads, bass, pluck/FM-bell arps, FM keys, flute, drum kit, noise textures
+    form.ts         Song-form planner: sections, energy curve, fills, builds and drops
+    session.ts      One track: sequencer following the form, effects (convolution reverb, ping-pong delay), neural AM
+    instruments.ts  Synth voices: pads, bass, pluck/FM-bell/mallet arps, FM keys, flute, drum kit with congas, risers, noise textures
     theory.ts       Scales, diatonic chords, voice leading, progressions
   recipe/
     schema.ts       Recipe type, lenient normaliser, tempo-synced neural rate
@@ -94,7 +95,13 @@ prompts/            The track-recipe prompt (single source of truth)
 ```
 
 - **Neural modulation.** The music bus runs through a gain stage whose gain oscillates between `1 − depth` and `1` at the band's rate. That rate is snapped to an integer multiple (or division) of the beat, so the pulse locks to the groove. For example, 16 Hz at 120 BPM is exactly 8 pulses per beat. Ambient textures and binaural tones bypass the modulation so they stay natural.
-- **Never-ending music.** A 16th-note sequencer schedules notes 1.5 s ahead from a Web Worker clock, which isn't throttled in background tabs. An arranger brings layers in and out every 8 bars, builds breakdowns and reharmonizes, all seeded so a recipe is reproducible.
+- **Song form** (`src/audio/form.ts`). Each track gets a planned arc, cut into 8- or 16-bar phrases, and its shape follows the mood:
+  - **Dance** (Energize, Creative, Melodic House): groove → lift → breakdown → build (accelerating clap roll and noise riser) → peak (crash on the drop) → outro.
+  - **Steady** (Focus, Deep Work): the beat never stops, there are no risers or crashes, and lifts are gentle so nothing grabs your attention.
+  - **Calm** (Relax, Meditate, Sleep): slow swells with no drums.
+
+  Fills announce section changes, and chords restart on phrase boundaries. Melodies are 4-bar call-and-answer phrases with a second phrase that develops the first. Energy per section drives filter brightness and density.
+- **Scheduling.** A 16th-note sequencer schedules notes 1.5 s ahead from a Web Worker clock, which isn't throttled in background tabs. Auto-advance starts the next track 12 s before the outro ends and crossfades over 10 s.
 - **Background play.** Audio is routed through an `<audio>` element, so OS media keys, lock-screen controls and mobile background playback work.
 
 ## Tests

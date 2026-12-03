@@ -30,6 +30,12 @@
         <p class="sub">Pick a mental state. openfm composes endless music with neural modulation tuned to it, right here in your browser. No account, no subscription.</p>
       </section>
 
+      <section class="styles-row" aria-label="Sound">
+        <span class="styles-label">Sound</span>
+        <div id="styles" class="chips" role="radiogroup" aria-label="Sound"></div>
+        <span id="style-hint" class="styles-hint"></span>
+      </section>
+
       <section class="moods" id="moods" aria-label="Moods"></section>
 
       <section class="library">
@@ -43,7 +49,7 @@
       <section class="science">
         <h2>How it works</h2>
         <div class="science-grid">
-          <article><h3>Generated, not streamed</h3><p>Every track is composed in real time by a Web Audio synth engine: pads, bass, arpeggios, drums and textures, evolving for as long as you listen. Nothing loops.</p></article>
+          <article><h3>Generated, not streamed</h3><p>Every track is composed in real time by a Web Audio synth engine and arranged like a real piece: intro, grooves, lifts, breakdowns and an outro over 6–8 minutes, then the next one fades in. Focus tracks stay steady; Energize and Melodic House build and drop.</p></article>
           <article><h3>Neural modulation</h3><p>The music is amplitude-modulated at a rate locked to the tempo: beta (~16 Hz) for focus, alpha (~10 Hz) for calm, theta (~6 Hz) for meditation, delta (~2 Hz) for sleep. This is the same family of technique used by Brain.fm.</p></article>
           <article><h3>Yours to remix</h3><p>Describe a vibe and your AI writes a track recipe, or use your own Claude key in the app. Recipes are small JSON files you can save, share and tweak.</p></article>
         </div>
@@ -66,6 +72,12 @@
           <h2 id="p-title">—</h2>
           <p id="p-meta" class="meta">—</p>
           <button id="p-neural-badge" class="neural-badge" data-action="explain-neural" title="What is this?"><span class="pulse"></span><span id="p-neural">β · 16 Hz neural effect</span></button>
+          <div id="progress" class="progress" hidden>
+            <span id="prog-elapsed" class="t">0:00</span>
+            <div class="bar"><div id="prog-fill" class="fill"></div></div>
+            <span id="prog-total" class="t">0:00</span>
+            <span id="prog-section" class="section-tag"></span>
+          </div>
         </div>
       </div>
 
@@ -93,6 +105,7 @@
           </div>
         </div>
         <div class="control row">
+          <label class="toggle" title="Each track ends after 6–8 minutes and the next one crossfades in. Off: the current track keeps playing."><input id="autoadvance" type="checkbox" /><span class="track"><span class="thumb"></span></span>Auto-next <small>(6–8 min tracks)</small></label>
           <label class="toggle" title="Adds a quiet binaural beat at the same frequency (headphones only)"><input id="binaural" type="checkbox" /><span class="track"><span class="thumb"></span></span>Binaural <small>(headphones)</small></label>
           <div class="volume">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5ZM15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/></svg>
@@ -115,6 +128,7 @@
         <svg class="i-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h3.5v16H7zM13.5 4H17v16h-3.5z"/></svg>
       </button>
       <button class="icon-btn" data-action="next" aria-label="Next track"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 4 10 8-10 8V4ZM19 5v14"/></svg></button>
+      <span class="mini-prog"><span id="m-prog"></span></span>
     </div>
 
     <!-- Create dialog -->

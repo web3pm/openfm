@@ -119,8 +119,30 @@ await page.click('[data-action="toggle"]#play-btn');
 await page.waitForTimeout(500);
 check(await page.evaluate(() => window.openfm.engine.playing), 'resume works');
 
+// Progress + auto-advance: fast-forward to just before the end and expect a crossfade into a new track.
+check(await page.locator('#progress').isVisible(), 'progress bar visible');
+const before = await page.evaluate(() => ({ title: window.openfm.current.title, p: window.openfm.engine.progress }));
+check(before.p && before.p.duration >= 330 && before.p.duration <= 520, `track length 6–8 min (${before.p && (before.p.duration / 60).toFixed(1)} min)`);
+await page.evaluate(() => window.openfm.engine.debugSkip(window.openfm.engine.progress.duration - 14));
+await page.waitForFunction((t) => window.openfm.current.title !== t, before.title, { timeout: 8000 }).catch(() => {});
+check(await page.evaluate((t) => window.openfm.current.title !== t && window.openfm.engine.playing, before.title), 'auto-advance crossfades into the next track');
+await page.click('#autoadvance + .track');
+await page.waitForTimeout(300);
+check(await page.evaluate(() => window.openfm.engine.progress.looping), 'auto-next off → track loops');
+await page.click('#autoadvance + .track');
+
 await page.click('[data-action="minimize"]');
 await page.waitForTimeout(700);
+// Home "Sound" picker → Melodic House applies to the next mood picked
+await page.click('#styles [data-genre="house"]');
+await page.click('.mood[data-mood="deep-work"]');
+await page.waitForTimeout(1500);
+check(await page.evaluate(() => window.openfm.current.genre === 'house' && window.openfm.current.layers.drums.style === 'deep'), 'Sound: Melodic House → deep-work plays house');
+await page.screenshot({ path: `${outDir}/02b-house-player.png` });
+await page.click('[data-action="minimize"]');
+await page.waitForTimeout(700);
+await page.screenshot({ path: `${outDir}/02c-home-styles.png` });
+await page.click('#styles [data-genre="auto"]');
 await page.click('.topnav [data-action="create"]');
 await page.click('[data-example]');
 await page.screenshot({ path: `${outDir}/03-create.png` });

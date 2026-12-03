@@ -9,7 +9,7 @@ import { NOTE_NAMES, SCALE_NAMES, type NoteName, type ScaleName } from '../audio
 export const MOODS = ['focus', 'deep-work', 'creative', 'relax', 'meditate', 'sleep', 'energize'] as const;
 export type Mood = (typeof MOODS)[number];
 
-export const GENRES = ['electronic', 'ambient', 'lofi', 'cinematic'] as const;
+export const GENRES = ['electronic', 'house', 'ambient', 'lofi', 'cinematic'] as const;
 export type Genre = (typeof GENRES)[number];
 
 export const BANDS = ['delta', 'theta', 'alpha', 'beta', 'gamma'] as const;
@@ -26,12 +26,12 @@ export const BAND_RANGE: Record<Band, [number, number]> = {
 };
 
 export const PAD_TIMBRES = ['warm', 'glass', 'choir', 'saw', 'none'] as const;
-export const BASS_STYLES = ['sub', 'pulse', 'rolling', 'none'] as const;
-export const ARP_PATTERNS = ['up', 'down', 'updown', 'random', 'pulse'] as const;
+export const BASS_STYLES = ['sub', 'pulse', 'rolling', 'groove', 'none'] as const;
+export const ARP_PATTERNS = ['up', 'down', 'updown', 'random', 'pulse', 'chords'] as const;
 export const ARP_RATES = ['1/4', '1/8', '1/16'] as const;
-export const ARP_TIMBRES = ['pluck', 'bell', 'soft'] as const;
-export const LEAD_TIMBRES = ['keys', 'bell', 'flute', 'none'] as const;
-export const DRUM_STYLES = ['none', 'minimal', 'four', 'breaks', 'lofi', 'halftime'] as const;
+export const ARP_TIMBRES = ['pluck', 'bell', 'soft', 'mallet'] as const;
+export const LEAD_TIMBRES = ['keys', 'bell', 'flute', 'mallet', 'none'] as const;
+export const DRUM_STYLES = ['none', 'minimal', 'four', 'deep', 'breaks', 'lofi', 'halftime'] as const;
 export const TEXTURES = ['none', 'rain', 'vinyl', 'ocean', 'wind', 'fire'] as const;
 
 export type PadTimbre = (typeof PAD_TIMBRES)[number];

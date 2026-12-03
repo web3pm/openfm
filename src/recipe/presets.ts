@@ -53,6 +53,7 @@ export const MOOD_INFO: Record<Mood, MoodInfo> = {
 
 export const GENRE_LABEL: Record<Genre, string> = {
   electronic: 'Electronic',
+  house: 'Melodic House',
   ambient: 'Ambient',
   lofi: 'Lo-fi',
   cinematic: 'Cinematic',
@@ -127,6 +128,13 @@ const GENRES_P: Record<Genre, GenreProfile> = {
     drums: ['minimal', 'four', 'breaks'], levels: { pad: 0.55, bass: 0.7, arp: 0.6, lead: 0.3, drums: 0.6, texture: 0.25 },
     swing: [0, 0.08],
   },
+  // Deep, melodic tech-house in the vein of Booka Shade: warm four-on-the-floor,
+  // syncopated basslines, offbeat chord stabs, marimba-like hooks, congas, pump.
+  house: {
+    pads: ['warm', 'glass', 'warm'], arps: ['pluck', 'mallet', 'soft'], leads: ['mallet', 'mallet', 'bell'],
+    drums: ['deep'], levels: { pad: 0.5, bass: 0.75, arp: 0.5, lead: 0.42, drums: 0.62, texture: 0.2 },
+    swing: [0.04, 0.12],
+  },
   ambient: {
     pads: ['glass', 'warm', 'choir'], arps: ['soft', 'bell'], leads: ['bell', 'flute', 'none'],
     drums: ['none', 'none', 'minimal'], levels: { pad: 0.8, bass: 0.5, arp: 0.35, lead: 0.25, drums: 0.25, texture: 0.4 },
@@ -169,9 +177,10 @@ export function generateRecipe(mood: Mood, genre: Genre, seed: number): Recipe {
   let drums = rng.pick(g.drums);
   if (!p.allowDrums) drums = 'none';
   if (mood === 'deep-work' || mood === 'energize') {
-    if (drums === 'none') drums = genre === 'lofi' ? 'lofi' : 'four';
+    if (drums === 'none') drums = genre === 'lofi' ? 'lofi' : genre === 'house' ? 'deep' : 'four';
   }
   if (mood === 'relax' && (drums === 'four' || drums === 'breaks')) drums = 'minimal';
+  if (genre === 'house' && p.allowDrums) drums = 'deep';
 
   const textures = g.textureBias && rng.chance(0.6) ? g.textureBias : p.textures;
   const texture = rng.pick(textures);
@@ -184,7 +193,28 @@ export function generateRecipe(mood: Mood, genre: Genre, seed: number): Recipe {
   const arpRate = calm ? '1/4' : mood === 'relax' ? rng.pick(['1/4', '1/8'] as const)
     : mood === 'creative' ? rng.pick(['1/8', '1/8', '1/16'] as const) : rng.pick(['1/8', '1/16', '1/16'] as const);
 
-  const tempo = rng.int(p.tempo[0], p.tempo[1]);
+  let tempo = rng.int(p.tempo[0], p.tempo[1]);
+  let finalScale = scale;
+  let finalBass: Recipe['layers']['bass']['style'] = bassStyle;
+  let arpPattern: Recipe['layers']['arp']['pattern'] = rng.pick(['up', 'updown', 'random', 'down', 'pulse'] as const);
+  let arpTimbre: Recipe['layers']['arp']['timbre'] = calm ? 'bell' : rng.pick(g.arps);
+  let finalLead: Recipe['layers']['lead']['timbre'] = lead;
+  let finalTexture = texture;
+  if (genre === 'house') {
+    // House lives in a narrow tempo pocket and leans melancholic.
+    if (p.allowDrums) tempo = mood === 'relax' ? rng.int(108, 114) : mood === 'energize' ? rng.int(123, 126) : rng.int(118, 123);
+    finalScale = rng.pick(['minor', 'dorian', 'dorian', 'phrygian', 'minor'] as const);
+    if (!calm) {
+      finalBass = 'groove';
+      arpPattern = rng.chance(0.65) ? 'chords' : rng.pick(['updown', 'pulse'] as const);
+      if (arpPattern !== 'chords') arpTimbre = 'mallet';
+      finalLead = rng.chance(0.75) ? 'mallet' : 'bell';
+      finalTexture = rng.chance(0.75) ? 'none' : 'vinyl';
+    } else {
+      arpTimbre = 'mallet';
+      finalLead = 'none';
+    }
+  }
   const title = trackName(new Rng(seed).fork(17 + Object.keys(PROFILES).indexOf(mood)));
 
   return {
@@ -196,7 +226,7 @@ export function generateRecipe(mood: Mood, genre: Genre, seed: number): Recipe {
     seed,
     tempo,
     key: rng.pick(NOTE_NAMES),
-    scale,
+    scale: finalScale,
     progression,
     chordBars: rng.pick(p.chordBars),
     brightness: rng.range(...p.brightness),
@@ -207,11 +237,11 @@ export function generateRecipe(mood: Mood, genre: Genre, seed: number): Recipe {
     neural: { band: info.band, rate: p.rate, intensity: p.intensity, binaural: false },
     layers: {
       pad: { level: g.levels.pad, timbre: rng.pick(g.pads) },
-      bass: { level: g.levels.bass * (calm ? 0.8 : 1), style: bassStyle },
-      arp: { level: g.levels.arp * (calm ? 0.6 : 1), pattern: rng.pick(['up', 'updown', 'random', 'down', 'pulse'] as const), rate: arpRate, timbre: calm ? 'bell' : rng.pick(g.arps) },
-      lead: { level: lead === 'none' ? 0 : g.levels.lead, timbre: lead },
-      drums: { level: drums === 'none' ? 0 : g.levels.drums, style: drums },
-      texture: { level: texture === 'none' ? 0 : g.levels.texture * (calm ? 1.3 : 1), type: texture },
+      bass: { level: g.levels.bass * (calm ? 0.8 : 1), style: finalBass },
+      arp: { level: g.levels.arp * (calm ? 0.6 : 1), pattern: arpPattern, rate: arpRate, timbre: arpTimbre },
+      lead: { level: finalLead === 'none' ? 0 : g.levels.lead, timbre: finalLead },
+      drums: { level: drums === 'none' ? 0 : g.levels.drums * (mood === 'relax' ? 0.75 : 1), style: drums },
+      texture: { level: finalTexture === 'none' ? 0 : g.levels.texture * (calm ? 1.3 : 1), type: finalTexture },
     },
   };
 }

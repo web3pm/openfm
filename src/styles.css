@@ -119,6 +119,11 @@ code, kbd { font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; fo
 .science p { margin: 0; color: var(--muted); line-height: 1.6; font-size: 14.5px; }
 .fineprint { color: var(--faint); font-size: 12.5px; line-height: 1.5; margin-top: 20px; }
 
+.styles-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0 0 18px; }
+.styles-label { font-size: 12px; text-transform: uppercase; letter-spacing: 0.12em; font-weight: 650; color: var(--muted); }
+.styles-hint { font-size: 13px; color: var(--faint); }
+.styles-row .chips button { height: 34px; }
+
 /* -------------------------------------------------------------- player --- */
 .player { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; background: var(--bg); transform: translateY(100%); transition: transform 0.55s var(--ease), visibility 0s 0.55s; visibility: hidden; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
 .player.open { transform: none; visibility: visible; transition: transform 0.55s var(--ease); }
@@ -179,6 +184,13 @@ input[type='range'] { -webkit-appearance: none; appearance: none; width: 160px; 
 input[type='range']::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4); cursor: pointer; }
 input[type='range']::-moz-range-thumb { width: 16px; height: 16px; border: 0; border-radius: 50%; background: #fff; cursor: pointer; }
 
+.progress { display: flex; align-items: center; gap: 10px; width: min(440px, 86vw); margin: 14px auto 0; font-size: 12px; color: rgba(255, 255, 255, 0.55); font-variant-numeric: tabular-nums; position: relative; }
+.progress .bar { flex: 1; height: 3px; border-radius: 3px; background: rgba(255, 255, 255, 0.14); overflow: hidden; }
+.progress .fill { height: 100%; width: 0; background: rgba(255, 255, 255, 0.85); border-radius: 3px; transition: width 0.5s linear; }
+.progress.looping .fill { width: 100% !important; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.5), transparent); background-size: 200% 100%; animation: shimmer 3s linear infinite; }
+@keyframes shimmer { to { background-position: -200% 0; } }
+.progress .section-tag { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; color: rgba(255, 255, 255, 0.4); }
+
 /* --------------------------------------------------------- mini player --- */
 .mini { position: fixed; left: 50%; bottom: max(16px, env(safe-area-inset-bottom)); z-index: 40; display: flex; align-items: center; gap: 6px; width: min(560px, calc(100% - 24px)); padding: 8px 8px 8px 8px; border-radius: 20px; background: rgba(20, 24, 46, 0.78); backdrop-filter: blur(20px) saturate(1.4); -webkit-backdrop-filter: blur(20px) saturate(1.4); border: 1px solid var(--border-2); box-shadow: var(--shadow); transform: translate(-50%, 140%); transition: transform 0.5s var(--ease); }
 .mini.show { transform: translate(-50%, 0); }
@@ -189,6 +201,8 @@ input[type='range']::-moz-range-thumb { width: 16px; height: 16px; border: 0; bo
 .mini-text { min-width: 0; }
 .mini-text b, .mini-text small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mini-text small { color: var(--muted); font-size: 12.5px; margin-top: 2px; }
+.mini-prog { position: absolute; left: 18px; right: 18px; bottom: 0; height: 2px; border-radius: 2px; overflow: hidden; }
+.mini-prog span { display: block; height: 100%; width: 0; background: color-mix(in srgb, var(--c2) 80%, white); transition: width 0.5s linear; }
 .mini-timer { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; padding: 0 6px; }
 .mini .icon-btn svg { fill: currentColor; stroke-width: 1.2; }
 .mini #m-play { background: #fff; color: #0b0f1e; }

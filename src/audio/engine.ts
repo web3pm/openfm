@@ -55,7 +55,13 @@ function buildMaster(ctx: BaseAudioContext, dest: AudioNode, withAnalyser: boole
 
 export interface EngineEvents {
   onStateChange?: (playing: boolean) => void;
+  /** Fired once per track, ~ADVANCE_LEAD seconds before it ends (auto-advance only). */
+  onTrackEnding?: () => void;
 }
+
+/** Seconds before a track's end at which the next one starts crossfading in. */
+export const ADVANCE_LEAD = 12;
+export const ADVANCE_CROSSFADE = 10;
 
 /**
  * Real-time player. Owns the AudioContext, the master bus, the scheduler
@@ -74,6 +80,8 @@ export class Engine {
   private _volume = 0.8;
   private _neural: NeuralLevel = 'medium';
   private _binaural = false;
+  private _autoAdvance = true;
+  private endingFired = new WeakSet<Session>();
 
   constructor(private events: EngineEvents = {}) {}
 
@@ -82,6 +90,24 @@ export class Engine {
   get analyser() { return this.master?.analyser ?? null; }
   get neuralRate() { return this.session?.neuralRate ?? 0; }
   get context() { return this.ctx; }
+
+  /** Playback position of the current track. */
+  get progress(): { elapsed: number; duration: number; looping: boolean; section: string } | null {
+    if (!this.ctx || !this.session) return null;
+    const now = this.ctx.currentTime;
+    return { elapsed: this.session.elapsed(now), duration: this.session.duration, looping: this.session.looping, section: this.session.sectionNameAt(now) };
+  }
+
+  /** Test hook used by the smoke test to fast-forward toward a track's end. */
+  debugSkip(seconds: number) {
+    this.session?.debugSkip(seconds);
+  }
+
+  /** When on, tracks end after 6–8 minutes and onTrackEnding asks for the next one; when off, a track plays forever. */
+  setAutoAdvance(on: boolean) {
+    this._autoAdvance = on;
+    this.session?.setLoop(!on);
+  }
 
   private depth(): number {
     return Math.min(0.95, (this.recipe?.neural.intensity ?? 0.5) * NEURAL_MULT[this._neural]);
@@ -128,7 +154,12 @@ export class Engine {
 
   private tick() {
     if (!this.ctx || !this.session) return;
-    this.session.scheduleUntil(this.ctx.currentTime + LOOKAHEAD);
+    const s = this.session;
+    s.scheduleUntil(this.ctx.currentTime + LOOKAHEAD);
+    if (this._autoAdvance && this._playing && !s.looping && !this.endingFired.has(s) && s.remaining(this.ctx.currentTime) < ADVANCE_LEAD) {
+      this.endingFired.add(s);
+      this.events.onTrackEnding?.();
+    }
   }
 
   private startClock() {
@@ -151,7 +182,7 @@ export class Engine {
     const old = this.session;
     if (this._playing) {
       old?.stop(now + 0.05, crossfade);
-      this.session = new Session(this.ctx, this.master.input, recipe, this.buffers, { intensity: this.depth(), binaural: this._binaural });
+      this.session = new Session(this.ctx, this.master.input, recipe, this.buffers, { intensity: this.depth(), binaural: this._binaural, loop: !this._autoAdvance });
       this.session.start(now + 0.1, crossfade);
       this.tick();
     } else {
@@ -169,7 +200,7 @@ export class Engine {
     if (this.mediaEl?.paused) await this.mediaEl.play().catch(() => {});
     const now = ctx.currentTime;
     if (!this.session) {
-      this.session = new Session(ctx, m.input, this.recipe, this.buffers!, { intensity: this.depth(), binaural: this._binaural });
+      this.session = new Session(ctx, m.input, this.recipe, this.buffers!, { intensity: this.depth(), binaural: this._binaural, loop: !this._autoAdvance });
       this.session.start(now + 0.1, 3);
     }
     m.fade.gain.cancelScheduledValues(now);
@@ -244,6 +275,7 @@ export class Engine {
  * handy for exporting. The same Session code runs, so it sounds identical.
  */
 export async function renderOffline(recipe: Recipe, seconds: number, opts: { sampleRate?: number; intensity?: number } = {}): Promise<AudioBuffer> {
+  if (!Number.isFinite(seconds) || seconds <= 0) seconds = offlineTrackLength(recipe);
   const sr = opts.sampleRate ?? 44100;
   const ctx = new OfflineAudioContext(2, Math.ceil(sr * seconds), sr);
   const buffers = makeNoiseBuffers(ctx);
@@ -252,6 +284,31 @@ export async function renderOffline(recipe: Recipe, seconds: number, opts: { sam
   master.volume.gain.value = 1;
   const s = new Session(ctx, master.input, recipe, buffers, { intensity: opts.intensity ?? recipe.neural.intensity, binaural: recipe.neural.binaural });
   s.start(0.02, 0.5);
-  s.scheduleUntil(seconds);
+  // Schedule incrementally (like real-time playback) so long renders don't
+  // create every node up front.
+  const CHUNK = 4;
+  s.scheduleUntil(CHUNK + LOOKAHEAD);
+  for (let t = CHUNK; t < seconds; t += CHUNK) {
+    const at = t;
+    void ctx.suspend(at).then(() => {
+      s.scheduleUntil(at + CHUNK + LOOKAHEAD);
+      void ctx.resume();
+    });
+  }
   return ctx.startRendering();
+}
+
+/** Full length of a recipe's track in seconds (form length), for full-track renders. */
+export function offlineTrackLength(recipe: Recipe): number {
+  const ctx = new OfflineAudioContext(1, 1, 8000);
+  const s = new Session(ctx, ctx.destination, recipe, makeNoiseBuffers(ctx, 0.1), { intensity: 0, binaural: false });
+  return s.duration + 4;
+}
+
+/** The planned song form of a recipe (sections with bar ranges), for tests and debugging. */
+export function describeForm(recipe: Recipe) {
+  const ctx = new OfflineAudioContext(1, 1, 8000);
+  const s = new Session(ctx, ctx.destination, recipe, makeNoiseBuffers(ctx, 0.1), { intensity: 0, binaural: false });
+  const barSec = (60 / recipe.tempo) * 4;
+  return { cls: s.form.cls, duration: s.duration, sections: s.form.sections.map((x) => ({ kind: x.kind, start: x.start, bars: x.bars, at: +(x.start * barSec).toFixed(1), energy: x.energy, layers: Object.entries(x.layers).filter(([, v]) => v).map(([k]) => k).join(','), drums: x.drums })) };
 }

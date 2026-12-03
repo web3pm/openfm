@@ -1,6 +1,6 @@
 import { randomSeed } from '../audio/rng';
 import { generateRecipe, MOOD_INFO } from './presets';
-import { MOODS, normalizeRecipe, type Mood, type Recipe } from './schema';
+import { GENRES, MOODS, normalizeRecipe, type Mood, type Recipe } from './schema';
 
 export interface ParseResult {
   recipe: Recipe;
@@ -90,7 +90,7 @@ export function parseRecipeText(text: string): ParseResult {
   const moodGuess = typeof r.mood === 'string' && (MOODS as readonly string[]).includes(r.mood) ? (r.mood as Mood) : 'focus';
   const seed = typeof r.seed === 'number' ? r.seed : randomSeed();
   const genreGuess = typeof r.genre === 'string' ? r.genre : MOOD_INFO[moodGuess].defaultGenre;
-  const base = generateRecipe(moodGuess, (['electronic', 'ambient', 'lofi', 'cinematic'].includes(genreGuess) ? genreGuess : MOOD_INFO[moodGuess].defaultGenre) as Recipe['genre'], seed);
+  const base = generateRecipe(moodGuess, ((GENRES as readonly string[]).includes(genreGuess) ? genreGuess : MOOD_INFO[moodGuess].defaultGenre) as Recipe['genre'], seed);
   if (r.seed === undefined) r.seed = seed;
   const recipe = normalizeRecipe(r, base, warnings);
   return { recipe, warnings };

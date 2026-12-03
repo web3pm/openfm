@@ -207,10 +207,20 @@ function fmVoice(
   cleanup(mod, modG);
 }
 
+/** Marimba-ish mallet: a bright 4:1 FM strike over a soft fundamental, quick decay. */
+export function mallet(ctx: BaseAudioContext, dest: AudioNode, freq: number, t: number, dur: number, bright: number, vel: number) {
+  fmVoice(ctx, dest, freq, t, 4, 0.45 + bright * 0.7, 0.28 + Math.min(dur, 0.6) * 0.4, 0.1 * vel, 0.002);
+  fmVoice(ctx, dest, freq, t, 1, 0.12, 0.55 + Math.min(dur, 0.8) * 0.5, 0.07 * vel, 0.003);
+}
+
 export function arpNote(
   ctx: BaseAudioContext, dest: AudioNode, freq: number, t: number, dur: number,
   timbre: ArpTimbre, bright: number, vel: number,
 ) {
+  if (timbre === 'mallet') {
+    mallet(ctx, dest, freq, t, dur, bright, vel);
+    return;
+  }
   if (timbre === 'bell') {
     fmVoice(ctx, dest, freq, t, 3.5, 1.2 + bright * 1.5, 0.9 + dur, 0.09 * vel);
     return;
@@ -253,6 +263,10 @@ export function leadNote(
     fmVoice(ctx, dest, freq, t, 2.0, 1 + bright, 1.6 + dur, 0.1 * vel);
     return;
   }
+  if (timbre === 'mallet') {
+    mallet(ctx, dest, freq, t, dur, bright, vel * 1.15);
+    return;
+  }
   if (timbre === 'keys') {
     // FM electric piano: 1:1 tine plus a quiet 14:1 "bark" on the attack.
     fmVoice(ctx, dest, freq, t, 1, 0.9 + bright * 0.8, 0.8 + dur * 0.8, 0.11 * vel, 0.003);
@@ -291,7 +305,7 @@ export function leadNote(
 
 // -------------------------------------------------------------- drums ----
 
-export type DrumHit = 'kick' | 'snare' | 'clap' | 'hat' | 'openhat' | 'rim' | 'shaker';
+export type DrumHit = 'kick' | 'snare' | 'clap' | 'hat' | 'openhat' | 'rim' | 'shaker' | 'conga' | 'congalo' | 'tom';
 
 export function drum(
   ctx: BaseAudioContext, dest: AudioNode, hit: DrumHit, t: number, vel: number,
@@ -380,6 +394,27 @@ export function drum(
     case 'shaker':
       noise(0.1, 'bandpass', 7000, 1.5, 0.08, 0.06, 4000);
       break;
+    case 'conga':
+    case 'congalo':
+    case 'tom': {
+      // Pitched skin: short sine with a fast downward bend, plus a little slap noise.
+      const f0 = hit === 'conga' ? 330 : hit === 'congalo' ? 220 : 120;
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(f0 * 1.35, t);
+      o.frequency.exponentialRampToValueAtTime(f0, t + 0.03);
+      const decay = hit === 'tom' ? 0.35 : 0.16;
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime((hit === 'tom' ? 0.45 : 0.3) * vel, t + 0.002);
+      g.gain.exponentialRampToValueAtTime(0.001, t + decay);
+      o.connect(g).connect(dest);
+      o.start(t);
+      o.stop(t + decay + 0.05);
+      cleanup(o, g);
+      noise(0.03, 'bandpass', hit === 'tom' ? 1800 : 3200, 1.2, 0.08, 0.02);
+      break;
+    }
     case 'rim': {
       const o = ctx.createOscillator();
       const g = ctx.createGain();
@@ -519,4 +554,52 @@ export function textureEvent(
   if (type === 'rain' && rng.chance(0.5)) blip(rng.range(2500, 6000), 8, rng.range(0.05, 0.15), 0.03);
   if (type === 'vinyl' && rng.chance(0.18)) blip(rng.range(1500, 5000), 3, rng.range(0.1, 0.35), 0.008);
   if (type === 'fire' && rng.chance(0.35)) blip(rng.range(800, 3500), 4, rng.range(0.1, 0.4), rng.range(0.005, 0.03));
+}
+
+// ------------------------------------------------------- transitions ----
+
+/** Filtered-noise sweep that rises into the next section. */
+export function riser(ctx: BaseAudioContext, dest: AudioNode, t: number, dur: number, buffers: SharedBuffers, peak = 0.1) {
+  const s = ctx.createBufferSource();
+  s.buffer = buffers.white;
+  s.loop = true;
+  const f = ctx.createBiquadFilter();
+  f.type = 'bandpass';
+  f.Q.value = 1.6;
+  f.frequency.setValueAtTime(300, t);
+  f.frequency.exponentialRampToValueAtTime(7000, t + dur);
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(peak, t + dur * 0.97);
+  g.gain.linearRampToValueAtTime(0, t + dur);
+  s.connect(f).connect(g).connect(dest);
+  s.start(t, Math.random() * 2);
+  s.stop(t + dur + 0.02);
+  cleanup(s, f, g);
+}
+
+/** Soft crash + low boom on the downbeat of a big section. */
+export function impact(ctx: BaseAudioContext, dest: AudioNode, t: number, buffers: SharedBuffers, vel = 1) {
+  const s = ctx.createBufferSource();
+  s.buffer = buffers.white;
+  const f = ctx.createBiquadFilter();
+  f.type = 'highpass';
+  f.frequency.value = 4500;
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.09 * vel, t);
+  g.gain.exponentialRampToValueAtTime(0.0005, t + 2.2);
+  s.connect(f).connect(g).connect(dest);
+  s.start(t, Math.random() * 1.5);
+  s.stop(t + 2.3);
+  cleanup(s, f, g);
+  const o = ctx.createOscillator();
+  const og = ctx.createGain();
+  o.frequency.setValueAtTime(70, t);
+  o.frequency.exponentialRampToValueAtTime(40, t + 0.6);
+  og.gain.setValueAtTime(0.25 * vel, t);
+  og.gain.exponentialRampToValueAtTime(0.001, t + 1);
+  o.connect(og).connect(dest);
+  o.start(t);
+  o.stop(t + 1.05);
+  cleanup(o, og);
 }
