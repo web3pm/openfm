@@ -6,5 +6,7 @@ import { defineConfig } from 'vite';
 export default defineConfig({
   base: './',
   build: { target: 'es2022', sourcemap: true },
-  test: { environment: 'node', include: ['tests/**/*.test.ts'] },
+  // Several tests render whole 6–8 minute tracks through the sequencer; CI runners are
+  // about twice as slow as a laptop, so the 5 s default is too tight.
+  test: { environment: 'node', include: ['tests/**/*.test.ts'], testTimeout: 30_000 },
 });
