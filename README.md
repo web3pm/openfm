@@ -109,7 +109,7 @@ prompts/            The track-recipe prompt (single source of truth)
   - **Tension curve.** The form produces one tension value per bar, and every layer reads it, because listeners hear tension as many parameters moving together (Farbood 2012). It drives filter brightness, arp rate (doubling in the second half of a build), bass register and density, extra hats and ghost notes, reverb amount (wetter breakdowns, washes into the drop, a drier peak), pad voicing width and chord colour (ninths at the peaks). The bass is withheld through builds and comes back on the drop.
   - **`evolution`** sets how long breakdowns last, whether later passes bring new material (reharmonised sections, the melody's development phrase) and how deep the slow brightness drift is.
   - **Hook development.** In dance forms the hook is teased in the first lift (call only), fragmented and accelerated through the build, stripped to its structural notes in the breakdown and doubled an octave at the peak.
-  - **Attention budget.** How catchy the melody may be depends on the mood. Varied, changing pitch lines disrupt reading and memory work (the changing-state effect), so Focus and Deep Work get repetitive, few-note characters, a quieter lead and no new melodic material after the first few minutes. Energize gets the catchiest hook.
+  - **Attention budget.** How catchy the melody may be depends on the mood. Varied, changing pitch lines disrupt reading and memory work (the changing-state effect), so Focus and Deep Work get repetitive, few-note characters, a quieter lead and no new development material after the first few minutes (only the planned peak variation in later lifts). Energize gets the catchiest hook.
 - **Harmony** (`src/audio/harmony.ts`). Chords are planned as pitch content, not just scale degrees. Each track gets:
   - colour that suits the genre: sevenths and ninths in house and lo-fi, sus2 and add9 tonics in ambient and cinematic;
   - a reharmonised progression with one borrowed chord (♭VI, ♭VII or iv in major; V, IV or ♭II in minor) for breakdowns and late sections. A single surprising chord inside a predictable loop is where the pleasure is (Cheung et al. 2019);
@@ -124,10 +124,12 @@ prompts/            The track-recipe prompt (single source of truth)
   - they step into each chord change with an approach note;
   - hats follow per-style accent maps, and the backbeat gets ghost notes.
 - **Melodies** (`src/audio/melody.ts`) use generate-and-score. Each track generates about 160 candidate hooks, realises each one over the chord windows the track will play, and scores it:
-  - deliberate tension that resolves: about a quarter of the strong beats sit off the chord (suspensions, a riff held over a moving chord), and those clashes step onto a chord tone; more with higher `adventure`
+  - deliberate tension that resolves: about a third of the strong beats sit off the chord (suspensions, a riff held over a moving chord), and those clashes step onto a chord tone; more with higher `adventure`
   - tension in the middle of a phrase and release at the end, either on the home note or on another tone of the chord underneath
   - mostly stepwise motion, with leaps recovered
   - one clear high point and a comfortable range
+
+  - a third, **peak variation** that develops the hook: it climbs higher, inverts the motif, or intensifies its rhythm with pickups and passing notes. It plays at the peaks. Tracks without peaks (Focus, Deep Work, calm moods) save it for later lifts, and short tracks give it to their last full section.
 
   One candidate is then picked by weighted chance, so the best usually wins and `adventure` lets a quirkier one through now and then. The hook is re-fitted to each four bars of chords as they come.
   - Each track first draws a **character** by weighted chance: a singing line, a pedal riff, an arpeggio, a rhythmic pulse, wide leaps or long notes. Candidates compete only within it, and each character has its own interval moves and its own idea of a good shape, so tracks don't converge on one kind of tune.

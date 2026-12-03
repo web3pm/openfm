@@ -312,7 +312,7 @@ export function describeForm(recipe: Recipe) {
     cls: s.form.cls,
     duration: s.duration,
     sections: s.form.sections.map((x) => ({
-      kind: x.kind, start: x.start, bars: x.bars, at: +(x.start * barSec).toFixed(1), energy: x.energy,
+      kind: x.kind, start: x.start, bars: x.bars, at: +(x.start * barSec).toFixed(1), energy: x.energy, phrase: x.phrase,
       layers: Object.entries(x.layers).filter(([, v]) => v).map(([k]) => k).join(','), drums: x.drums,
       hook: x.hook, harmony: x.reharm ? 'reharm' : x.altHarmony ? 'alt' : 'main', pedal: x.pedal,
       chords: [...new Set(s.harmony.chords.slice(x.start, x.start + x.bars).map((c) => c.name))].join(' '),

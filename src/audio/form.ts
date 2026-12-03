@@ -43,8 +43,8 @@ export interface Section {
   altHarmony: boolean;
   /** Halve the harmonic rhythm (chords last twice as long). */
   slowHarmony: boolean;
-  /** Which melodic phrase the lead plays: 0 = statement, 1 = development. */
-  phrase: 0 | 1;
+  /** Which melodic phrase the lead plays: 0 = statement, 1 = development, 2 = peak variation. */
+  phrase: 0 | 1 | 2;
   /** Drum fill in the last bar, leading into the next section. */
   fill: boolean;
   /** Noise riser across this section into the next. */
@@ -159,7 +159,7 @@ function base(kind: SectionKind, cls: FormClass): Omit<Section, 'start' | 'bars'
       // The bass is withheld until the drop; the lead hints at the hook.
       return { ...s, energy: 0.55, layers: ON('pad', 'arp', 'lead', 'drums', 'texture'), drums: 'build', riser: true, hook: 'fragment' };
     case 'peak':
-      return { ...s, energy: 1, layers: ON('pad', 'bass', 'arp', 'lead', 'drums', 'texture'), drums: 'full', impact: true, phrase: 1 };
+      return { ...s, energy: 1, layers: ON('pad', 'bass', 'arp', 'lead', 'drums', 'texture'), drums: 'full', impact: true, phrase: 2 };
     case 'outro':
       return { ...s, energy: 0.4, layers: ON('pad', 'bass', 'arp', 'drums', 'texture'), drums: 'main' };
   }
@@ -223,7 +223,9 @@ export function planForm(r: Recipe, totalBars: number): Form {
       let len = spec[1];
       if (spec[0] === 'break') len = pass === 0 ? (evo < 0.3 ? 1 : len) : evo > 0.65 ? len : 1;
       len = Math.min(len, room - used);
-      middle.push([spec[0], len, { ...spec[2] }, pass]);
+      // Tracks without peaks save the peak variation for later lifts.
+      const over = pass > 0 && spec[0] === 'lift' && cls !== 'dance' ? { ...spec[2], phrase: 2 as const } : { ...spec[2] };
+      middle.push([spec[0], len, over, pass]);
       used += len;
     }
     pass++;
@@ -273,10 +275,12 @@ export function planForm(r: Recipe, totalBars: number): Form {
     if (n && ((s.kind === 'build' && n.kind === 'peak') || (s.kind === 'break' && n.kind !== 'build' && evo >= 0.3))) s.turnaround = true;
     // The development phrase: more of it with more evolution.
     if (s.layers.lead && s.kind !== 'intro' && s.kind !== 'outro' && s.phrase === 0 && passOf(s) > 0 && rng.chance(evo)) s.phrase = 1;
-    if (evo < 0.25 && s.kind !== 'peak') s.phrase = 0;
-    // Focus moods: no new melodic material after the first few minutes.
+    // Little evolution: the development phrase gives way to the statement (the peak variation stays).
+    if (evo < 0.25 && s.phrase === 1) s.phrase = 0;
+    // Focus moods: no new development material after the first few minutes. The planned
+    // peak variation (phrase 2) is kept: it is the one climax these tracks get.
     if (sal < 0.35 && minutes > 2.5) {
-      s.phrase = 0;
+      if (s.phrase === 1) s.phrase = 0;
       s.hook = s.hook === 'fragment' ? 'fragment' : 'full';
     }
   });
@@ -292,6 +296,20 @@ export function planForm(r: Recipe, totalBars: number): Form {
     });
   } else if (cls === 'calm') {
     for (const s of sections) if (s.kind === 'break') s.hook = 'sparse';
+  }
+
+  // Short tracks may have no peak (or later lift): give the peak melody to the last
+  // full section before the outro, so every track with a lead reaches its climax.
+  if (avail.lead && !sections.some((s) => s.phrase === 2)) {
+    const firstLead = sections.findIndex((s) => s.layers.lead);
+    for (let i = sections.length - 1; i > firstLead && firstLead >= 0; i--) {
+      const s = sections[i];
+      if (s.kind === 'groove' || s.kind === 'lift' || s.kind === 'peak') {
+        s.phrase = 2;
+        s.layers = { ...s.layers, lead: true };
+        break;
+      }
+    }
   }
 
   // Fills announce a change: only where the next section differs and drums are playing.

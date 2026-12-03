@@ -56,6 +56,37 @@ describe('song form', () => {
     }
   });
 
+  it('saves the peak melody variation for peaks (or later lifts when there are none)', () => {
+    for (const [mood, genre] of [['energize', 'house'], ['focus', 'electronic'], ['relax', 'ambient']] as const) {
+      const r = generateRecipe(mood, genre, 3);
+      const f = planForm(r, trackBars(r, new Rng(1)));
+      const withC = f.sections.filter((s) => s.phrase === 2);
+      expect(withC.length).toBeGreaterThan(0);
+      if (f.cls === 'dance') expect(withC.every((s) => s.kind === 'peak')).toBe(true);
+      else expect(withC.every((s) => s.kind === 'lift')).toBe(true);
+      // Never in the first pass: the plain hook gets established first.
+      const firstLift = f.sections.find((s) => s.kind === 'lift' || s.kind === 'peak')!;
+      if (f.cls !== 'dance') expect(firstLift.phrase).not.toBe(2);
+    }
+  });
+
+  it('every track with a lead reaches the peak melody, even short ones without a peak', () => {
+    for (const mood of MOODS) {
+      for (const genre of GENRES) {
+        for (const seed of [1, 707, 4242]) {
+          const r = generateRecipe(mood, genre, seed);
+          const f = planForm(r, trackBars(r, new Rng(seed).fork(5)));
+          const firstLead = f.sections.findIndex((s) => s.layers.lead);
+          // Needs a second full section after the hook is introduced (very short calm forms have none).
+          if (firstLead < 0 || !f.sections.slice(firstLead + 1).some((s) => ['groove', 'lift', 'peak'].includes(s.kind))) continue;
+          const c = f.sections.find((s) => s.phrase === 2);
+          expect(c, `${mood}/${genre}/${seed}`).toBeDefined();
+          expect(c!.layers.lead).toBe(true);
+        }
+      }
+    }
+  });
+
   it('sleep stays calm and drumless', () => {
     const r = generateRecipe('sleep', 'house', 3);
     const f = planForm(r, trackBars(r, new Rng(3)));
@@ -106,12 +137,12 @@ describe('evolution, tension and salience', () => {
     }
   });
 
-  it('focus moods introduce no new melodic material after a few minutes', () => {
+  it('focus moods introduce no new development material after a few minutes (only the planned peak variation)', () => {
     for (const seed of [1, 2, 3, 4]) {
       const r = generateRecipe('deep-work', 'electronic', seed);
       const f = plan({ ...r, evolution: 0.9 }, seed);
       const barSec = (60 / r.tempo) * 4;
-      for (const s of f.sections) if ((s.start * barSec) / 60 > 2.5) expect(s.phrase).toBe(0);
+      for (const s of f.sections) if ((s.start * barSec) / 60 > 2.5) expect(s.phrase).not.toBe(1);
       expect(f.salience).toBeLessThan(0.3);
     }
   });
