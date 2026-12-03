@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#070a17" />
+    <meta name="description" content="Free, open functional music for focus, relaxation and sleep. Generated live in your browser. No account, no subscription." />
+    <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <title>openfm</title>
+  </head>
+  <body>
+    <div class="aurora" aria-hidden="true"><span></span><span></span><span></span></div>
+
+    <header class="topbar">
+      <a class="brand" href="#" data-action="home" aria-label="openfm home">
+        <svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true"><defs><linearGradient id="lg" x1="0" x2="1" y1="0" y2="1"><stop offset="0" stop-color="#818cf8"/><stop offset="1" stop-color="#22d3ee"/></linearGradient></defs><circle cx="16" cy="16" r="15" fill="url(#lg)" opacity=".18"/><path d="M5 16c2.2 0 2.2-6 4.4-6s2.2 12 4.4 12 2.2-16 4.4-16 2.2 20 4.4 20 2.2-10 4.4-10" fill="none" stroke="url(#lg)" stroke-width="2.4" stroke-linecap="round"/></svg>
+        <span>open<b>fm</b></span>
+      </a>
+      <nav class="topnav">
+        <button class="btn ghost" data-action="create"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Create track</span></button>
+        <button class="icon-btn" data-action="settings" aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg></button>
+      </nav>
+    </header>
+
+    <main id="home" class="home">
+      <section class="hero">
+        <p class="eyebrow">Functional music · generated live · free forever</p>
+        <h1 id="greeting">What are you doing?</h1>
+        <p class="sub">Pick a mental state. openfm composes endless music with neural modulation tuned to it, right here in your browser. No account, no subscription.</p>
+      </section>
+
+      <section class="moods" id="moods" aria-label="Moods"></section>
+
+      <section class="library">
+        <div class="section-head">
+          <h2>Your tracks</h2>
+          <button class="btn subtle" data-action="create"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3Z"/></svg>Create from a vibe</button>
+        </div>
+        <div id="library" class="library-list"></div>
+      </section>
+
+      <section class="science">
+        <h2>How it works</h2>
+        <div class="science-grid">
+          <article><h3>Generated, not streamed</h3><p>Every track is composed in real time by a Web Audio synth engine: pads, bass, arpeggios, drums and textures, evolving for as long as you listen. Nothing loops.</p></article>
+          <article><h3>Neural modulation</h3><p>The music is amplitude-modulated at a rate locked to the tempo: beta (~16 Hz) for focus, alpha (~10 Hz) for calm, theta (~6 Hz) for meditation, delta (~2 Hz) for sleep. This is the same family of technique used by Brain.fm.</p></article>
+          <article><h3>Yours to remix</h3><p>Describe a vibe and your AI writes a track recipe, or use your own Claude key in the app. Recipes are small JSON files you can save, share and tweak.</p></article>
+        </div>
+        <p class="fineprint">openfm is a free, open-source experiment, not a medical device. Effects vary from person to person. Keep the volume comfortable.</p>
+      </section>
+    </main>
+
+    <!-- Full-screen player -->
+    <section id="player" class="player" aria-hidden="true" aria-label="Player">
+      <div class="player-bg"></div>
+      <header class="player-top">
+        <button class="icon-btn" data-action="minimize" aria-label="Minimize player" title="Minimize (Esc)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+        <div class="player-mood"><span id="p-mood-dot" class="dot"></span><span id="p-mood">Focus</span></div>
+        <button class="icon-btn" data-action="recipe" aria-label="View recipe" title="Track recipe"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 7-5 5 5 5M16 7l5 5-5 5"/></svg></button>
+      </header>
+
+      <div class="stage">
+        <canvas id="orb" class="orb" aria-hidden="true"></canvas>
+        <div class="now">
+          <h2 id="p-title">—</h2>
+          <p id="p-meta" class="meta">—</p>
+          <button id="p-neural-badge" class="neural-badge" data-action="explain-neural" title="What is this?"><span class="pulse"></span><span id="p-neural">β · 16 Hz neural effect</span></button>
+        </div>
+      </div>
+
+      <div class="transport">
+        <button id="timer-btn" class="pill" data-action="timer" title="Session timer"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M9 2h6"/></svg><span id="timer-label">∞</span></button>
+        <button class="icon-btn lg" data-action="prev" aria-label="Previous track" title="Previous"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 20 9 12l10-8v16ZM5 19V5"/></svg></button>
+        <button id="play-btn" class="play" data-action="toggle" aria-label="Play">
+          <svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l13-7.5-13-7.5Z"/></svg>
+          <svg class="i-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h3.5v16H7zM13.5 4H17v16h-3.5z"/></svg>
+          <span class="spinner" aria-hidden="true"></span>
+        </button>
+        <button class="icon-btn lg" data-action="next" aria-label="Next track" title="New track (N)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 4 10 8-10 8V4ZM19 5v14"/></svg></button>
+        <button id="save-btn" class="pill" data-action="save" title="Save to your tracks"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 14c1.5-1.5 3-3.2 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.8 0-3 .5-4.5 2-1.5-1.5-2.7-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4 3 5.5l7 7Z"/></svg><span>Save</span></button>
+      </div>
+
+      <div class="controls">
+        <div class="control">
+          <label>Genre</label>
+          <div id="genres" class="chips" role="radiogroup" aria-label="Genre"></div>
+        </div>
+        <div class="control">
+          <label>Neural effect <button class="info" data-action="explain-neural" aria-label="About the neural effect">?</button></label>
+          <div id="neural" class="segmented" role="radiogroup" aria-label="Neural effect level">
+            <button data-level="off">Off</button><button data-level="low">Low</button><button data-level="medium">Med</button><button data-level="high">High</button>
+          </div>
+        </div>
+        <div class="control row">
+          <label class="toggle" title="Adds a quiet binaural beat at the same frequency (headphones only)"><input id="binaural" type="checkbox" /><span class="track"><span class="thumb"></span></span>Binaural <small>(headphones)</small></label>
+          <div class="volume">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5ZM15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/></svg>
+            <input id="volume" type="range" min="0" max="1" step="0.01" aria-label="Volume" />
+          </div>
+          <button class="icon-btn" data-action="share" aria-label="Copy share link" title="Copy share link"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg></button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Mini player -->
+    <div id="mini" class="mini" aria-hidden="true">
+      <button class="mini-main" data-action="expand" aria-label="Open player">
+        <span id="m-art" class="mini-art"></span>
+        <span class="mini-text"><b id="m-title">—</b><small id="m-sub">—</small></span>
+      </button>
+      <span id="m-timer" class="mini-timer"></span>
+      <button id="m-play" class="icon-btn" data-action="toggle" aria-label="Play/pause">
+        <svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l13-7.5-13-7.5Z"/></svg>
+        <svg class="i-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h3.5v16H7zM13.5 4H17v16h-3.5z"/></svg>
+      </button>
+      <button class="icon-btn" data-action="next" aria-label="Next track"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 4 10 8-10 8V4ZM19 5v14"/></svg></button>
+    </div>
+
+    <!-- Create dialog -->
+    <dialog id="create-dialog" class="sheet">
+      <form method="dialog" class="sheet-head">
+        <h2>Create a track</h2>
+        <button class="icon-btn" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+      </form>
+      <div class="tabs" role="tablist">
+        <button role="tab" data-tab="describe" aria-selected="true">Describe a vibe</button>
+        <button role="tab" data-tab="paste">Paste recipe</button>
+        <button role="tab" data-tab="skill">AI skill</button>
+      </div>
+
+      <div class="tab-panel" data-panel="describe">
+        <label for="vibe" class="field-label">What should it feel like?</label>
+        <textarea id="vibe" rows="3" placeholder="e.g. late-night coding in a rainy neon city, steady and hypnotic"></textarea>
+        <div class="examples" id="examples"></div>
+        <div class="actions">
+          <button class="btn primary" id="gen-claude"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3Z"/></svg><span>Generate with Claude</span></button>
+          <button class="btn" id="copy-prompt"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>Copy prompt for any AI</button>
+        </div>
+        <p class="hint" id="gen-hint"></p>
+        <p class="error" id="gen-error" role="alert"></p>
+      </div>
+
+      <div class="tab-panel" data-panel="paste" hidden>
+        <label for="paste" class="field-label">Paste the JSON your AI gave you, or an openfm share link</label>
+        <textarea id="paste" rows="10" spellcheck="false" placeholder='{ "openfm": 1, "title": "...", ... }'></textarea>
+        <div class="actions">
+          <button class="btn primary" id="paste-play"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l13-7.5-13-7.5Z"/></svg>Play recipe</button>
+          <button class="btn" id="paste-clipboard">Paste from clipboard</button>
+        </div>
+        <p class="error" id="paste-error" role="alert"></p>
+      </div>
+
+      <div class="tab-panel" data-panel="skill" hidden>
+        <p>Let your AI assistant write tracks for you. The <b>openfm-track</b> skill teaches it the recipe format and the music theory behind each mood. Then just say <i>“make me an openfm track for a rainy Sunday reading session”</i>.</p>
+        <ol class="steps">
+          <li><b>Claude Code:</b> save the skill as <code>~/.claude/skills/openfm-track/SKILL.md</code> (it's also already in this repo under <code>.claude/skills/</code>).</li>
+          <li><b>Claude.ai:</b> Settings → Capabilities → Skills → upload <code>SKILL.md</code> inside a folder named <code>openfm-track</code> (zipped).</li>
+          <li><b>ChatGPT, Gemini, anything else:</b> use “Copy prompt for any AI” on the first tab and paste it into a chat.</li>
+        </ol>
+        <div class="actions">
+          <a class="btn primary" href="./openfm-track-SKILL.md" download="SKILL.md"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>Download SKILL.md</a>
+          <button class="btn" id="copy-skill">Copy skill text</button>
+        </div>
+      </div>
+    </dialog>
+
+    <!-- Settings dialog -->
+    <dialog id="settings-dialog" class="sheet">
+      <form method="dialog" class="sheet-head">
+        <h2>Settings</h2>
+        <button class="icon-btn" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+      </form>
+      <div class="settings-body">
+        <section>
+          <h3>AI track generation <span class="tag">optional</span></h3>
+          <p class="hint">Add your own Anthropic API key to generate tracks inside openfm. The key is stored only in this browser's local storage and sent only to <code>api.anthropic.com</code>. Get one at <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">console.anthropic.com</a>. You don't need a key: the copy-prompt and skill options work without one.</p>
+          <label class="field-label" for="api-key">Anthropic API key</label>
+          <div class="input-row">
+            <input id="api-key" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…" />
+            <button class="btn subtle" id="toggle-key" type="button">Show</button>
+          </div>
+          <label class="field-label" for="model">Model</label>
+          <input id="model" type="text" spellcheck="false" />
+        </section>
+        <section>
+          <h3>Your data</h3>
+          <p class="hint">Everything (settings and saved tracks) stays in this browser. There are no accounts and no tracking.</p>
+          <div class="actions">
+            <button class="btn" id="export-lib">Export saved tracks</button>
+            <button class="btn" id="import-lib">Import</button>
+            <button class="btn danger" id="reset">Reset everything</button>
+          </div>
+        </section>
+        <section>
+          <h3>Shortcuts</h3>
+          <dl class="keys"><dt><kbd>Space</kbd></dt><dd>Play / pause</dd><dt><kbd>N</kbd></dt><dd>New track</dd><dt><kbd>↑</kbd><kbd>↓</kbd></dt><dd>Volume</dd><dt><kbd>Esc</kbd></dt><dd>Minimize player</dd></dl>
+        </section>
+      </div>
+    </dialog>
+
+    <!-- Timer dialog -->
+    <dialog id="timer-dialog" class="sheet small">
+      <form method="dialog" class="sheet-head">
+        <h2>Session timer</h2>
+        <button class="icon-btn" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+      </form>
+      <p class="hint">Music fades out gently and a soft chime plays when the time is up.</p>
+      <div id="timer-options" class="timer-grid"></div>
+    </dialog>
+
+    <!-- Recipe dialog -->
+    <dialog id="recipe-dialog" class="sheet">
+      <form method="dialog" class="sheet-head">
+        <h2>Track recipe</h2>
+        <button class="icon-btn" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+      </form>
+      <p class="hint">This JSON fully describes the current track. Edit it and apply, or copy it to share or tweak with your AI.</p>
+      <textarea id="recipe-json" rows="16" spellcheck="false"></textarea>
+      <div class="actions">
+        <button class="btn primary" id="recipe-apply">Apply changes</button>
+        <button class="btn" id="recipe-copy">Copy JSON</button>
+      </div>
+      <p class="error" id="recipe-error" role="alert"></p>
+    </dialog>
+
+    <!-- Info dialog -->
+    <dialog id="neural-dialog" class="sheet small">
+      <form method="dialog" class="sheet-head">
+        <h2>The neural effect</h2>
+        <button class="icon-btn" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+      </form>
+      <div class="prose">
+        <p>openfm applies <b>rhythmic amplitude modulation</b> to the music: its loudness pulses gently at a precise rate that's locked to the tempo. Research on neural phase-locking suggests the brain's oscillations can entrain to rhythmic sound, and this is the core idea behind Brain.fm.</p>
+        <ul>
+          <li><b>Beta (13–30 Hz):</b> focus, deep work</li>
+          <li><b>Alpha (8–13 Hz):</b> calm alertness, creativity</li>
+          <li><b>Theta (4–8 Hz):</b> meditation</li>
+          <li><b>Delta (0.5–4 Hz):</b> sleep</li>
+        </ul>
+        <p><b>Low / Med / High</b> sets the modulation depth. Higher is more noticeable; people with ADHD often prefer High for focus. <b>Binaural</b> adds a separate left/right beat that only works on headphones.</p>
+        <p class="fineprint">This is a free experiment, not a medical device.</p>
+      </div>
+    </dialog>
+
+    <div id="toasts" class="toasts" aria-live="polite"></div>
+
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>
