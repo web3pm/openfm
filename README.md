@@ -79,11 +79,15 @@ See the prompt file for every field and allowed value. Click **`</>`** in the pl
 src/
   audio/
     engine.ts       AudioContext, master bus (compressor + limiter), worker clock, crossfades, offline render
-    form.ts         Song-form planner: sections, energy curve, fills, builds and drops
-    melody.ts       Melody composer: rhythm-cell library, candidate hooks, scoring, chord fitting
-    session.ts      One track: sequencer following the form, effects (convolution reverb, ping-pong delay), neural AM
+    sequencer.ts    Every musical decision for one track, with no audio code: form, harmony, bass, arp, lead, drums → events
+    session.ts      Renders a Sequencer's events with Web Audio: effects (convolution reverb, ping-pong delay, pump), neural AM
+    form.ts         Song-form planner: sections, tension curve, evolution, hook treatments, attention budget
+    harmony.ts      Harmony planner: chord colour, borrowed chords, inversions, pedals, turnarounds, endings, pushed chords
+    melody.ts       Melody composer: rhythm-cell library, candidate hooks, scoring, chord fitting, hook treatments
+    groove.ts       Syncopation measure, kick-aware basslines, approach notes, drum accents and ghost notes
+    analysis.ts     Music metrics from the sequencer's events (used by tests and `npm run metrics`)
     instruments.ts  Synth voices: pads, bass, pluck/FM-bell/mallet arps, FM keys, flute, drum kit with congas, risers, noise textures
-    theory.ts       Scales, diatonic chords, voice leading, progressions
+    theory.ts       Scales, chords (with explicit pitch content), voice leading, progressions
   recipe/
     schema.ts       Recipe type, lenient normaliser, tempo-synced neural rate
     presets.ts      Mood and genre profiles → deterministic recipe generator
@@ -101,7 +105,24 @@ prompts/            The track-recipe prompt (single source of truth)
   - **Steady** (Focus, Deep Work): the beat never stops, there are no risers or crashes, and lifts are gentle so nothing grabs your attention.
   - **Calm** (Relax, Meditate, Sleep): slow swells with no drums.
 
-  Fills announce section changes, and chords restart on phrase boundaries. Energy per section drives filter brightness and density.
+  Fills announce section changes, and chords restart on phrase boundaries.
+  - **Tension curve.** The form produces one tension value per bar, and every layer reads it, because listeners hear tension as many parameters moving together (Farbood 2012). It drives filter brightness, arp rate (doubling in the second half of a build), bass register and density, extra hats and ghost notes, reverb amount (wetter breakdowns, washes into the drop, a drier peak), pad voicing width and chord colour (ninths at the peaks). The bass is withheld through builds and comes back on the drop.
+  - **`evolution`** sets how long breakdowns last, whether later passes bring new material (reharmonised sections, the melody's development phrase) and how deep the slow brightness drift is.
+  - **Hook development.** In dance forms the hook is teased in the first lift (call only), fragmented and accelerated through the build, stripped to its structural notes in the breakdown and doubled an octave at the peak.
+  - **Attention budget.** How catchy the melody may be depends on the mood. Varied, changing pitch lines disrupt reading and memory work (the changing-state effect), so Focus and Deep Work get repetitive, few-note characters, a quieter lead and no new development material after the first few minutes (only the planned peak variation in later lifts). Energize gets the catchiest hook.
+- **Harmony** (`src/audio/harmony.ts`). Chords are planned as pitch content, not just scale degrees. Each track gets:
+  - colour that suits the genre: sevenths and ninths in house and lo-fi, sus2 and add9 tonics in ambient and cinematic;
+  - a reharmonised progression with one borrowed chord (♭VI, ♭VII or iv in major; V, IV or ♭II in minor) for breakdowns and late sections. A single surprising chord inside a predictable loop is where the pleasure is (Cheung et al. 2019);
+  - inversions where they turn a leaping bass into a stepwise one;
+  - tonic pedals under some lifts, a turnaround (the dominant of what comes next) into each drop and return, and an ending on the tonic (sometimes with a Picardy third);
+  - chord changes pushed a 16th early in house, lo-fi and electronic;
+  - pads voice-led with the least total movement.
+
+  Sour modal diminished chords (lydian #iv°, dorian vi°) are swapped for what pop borrows there. The result is a per-bar chord timeline that the sequencer plays and the melody is fitted to.
+- **Groove** (`src/audio/groove.ts`). Groove peaks at medium syncopation (Witek et al. 2014), and accent structure matters more than small timing offsets. So:
+  - basslines are generated around the kick, scored on avoiding it and answering it, and kept in a medium syncopation band;
+  - they step into each chord change with an approach note;
+  - hats follow per-style accent maps, and the backbeat gets ghost notes.
 - **Melodies** (`src/audio/melody.ts`) use generate-and-score. Each track generates about 160 candidate hooks, realises each one over the chord windows the track will play, and scores it:
   - deliberate tension that resolves: about a third of the strong beats sit off the chord (suspensions, a riff held over a moving chord), and those clashes step onto a chord tone; more with higher `adventure`
   - tension in the middle of a phrase and release at the end, either on the home note or on another tone of the chord underneath
@@ -115,6 +136,10 @@ prompts/            The track-recipe prompt (single source of truth)
   - **`hook` mode** (house, electronic, lo-fi) builds riffs from a curated, genre-specific library of rhythm cells. The cells are varied the way producers vary them (displaced by a 16th, a note added or dropped, two cells spliced), and arranged with plans such as call and answer, say it twice, two-bar riff, ostinato, sequence and varied restatement.
   - **`walk` mode** (ambient, cinematic, calm moods) keeps freer per-step rhythms but uses the same chord-aware scoring.
 
+  - **Catchiness.** Hooks that become earworms share a common overall shape with one distinctive interval (Jakubowski et al. 2017), and liking peaks at medium predictability (Gold et al. 2019). So the scorer rewards an arch contour and one rare interval, and scores predictability with a small expectation model (a long-term interval prior mixed with the line's own statistics, in the spirit of IDyOM). The rewards scale with the mood's attention budget.
+  - **Dynamics.** Lead velocity follows the line: louder toward the high point, accented on the beat, softer at phrase ends.
+  - **Register.** While the lead plays, the arp keeps to one octave below it, steps aside where the lead has a note and sends less to the delay.
+
   Composing takes a few milliseconds.
 - **Scheduling.** A 16th-note sequencer schedules notes 1.5 s ahead from a Web Worker clock, which isn't throttled in background tabs. Auto-advance starts the next track 12 s before the outro ends and crossfades over 10 s.
 - **Background play.** Audio is routed through an `<audio>` element, so OS media keys, lock-screen controls and mobile background playback work.
@@ -125,13 +150,27 @@ prompts/            The track-recipe prompt (single source of truth)
 npm test
 ```
 
-Runs the unit tests for recipe parsing, normalization, theory, presets, song form and melody.
+Runs the unit tests for recipe parsing, normalization, theory, harmony, groove, presets, song form, melody, the sequencer and the music metrics.
+
+```bash
+npm run metrics
+```
+
+Prints music metrics averaged over many seeds per mood and genre (set `METRICS_SEEDS`, default 20), plus a self-similarity map of one track. The metrics are computed from the sequencer's events, so no audio is needed:
+- how closely the realised activity follows the planned tension curve;
+- self-similarity structure (same-kind sections should resemble each other);
+- how often the lead's on-beat notes are chord tones;
+- rhythmic entropy of the lead;
+- bass and drum syncopation;
+- register balance;
+- lead pitch changes per minute and distinct lead pitches;
+- borrowed chords used, and whether the track ends on the tonic.
 
 ```bash
 npm run build && npm run smoke
 ```
 
-Runs a headless-Chromium end-to-end check. It renders every mood offline and checks loudness, clipping, NaNs and that the modulation is present at the expected rate. It then drives the UI and saves screenshots to `test-results/`. It needs Playwright with Chromium installed.
+Runs a headless-Chromium end-to-end check. It renders every mood offline and checks loudness, clipping, NaNs, spectral tilt and that the modulation is present at the expected rate. It then drives the UI and saves screenshots to `test-results/`. It needs Playwright with Chromium installed.
 
 ## Disclaimer
 

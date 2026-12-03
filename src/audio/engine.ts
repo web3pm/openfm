@@ -1,5 +1,6 @@
 import type { Recipe } from '../recipe/schema';
 import { makeNoiseBuffers, type SharedBuffers } from './instruments';
+import { Sequencer } from './sequencer';
 import { Session } from './session';
 
 export type NeuralLevel = 'off' | 'low' | 'medium' | 'high';
@@ -300,15 +301,21 @@ export async function renderOffline(recipe: Recipe, seconds: number, opts: { sam
 
 /** Full length of a recipe's track in seconds (form length), for full-track renders. */
 export function offlineTrackLength(recipe: Recipe): number {
-  const ctx = new OfflineAudioContext(1, 1, 8000);
-  const s = new Session(ctx, ctx.destination, recipe, makeNoiseBuffers(ctx, 0.1), { intensity: 0, binaural: false });
-  return s.duration + 4;
+  return new Sequencer(recipe).duration + 4;
 }
 
 /** The planned song form of a recipe (sections with bar ranges), for tests and debugging. */
 export function describeForm(recipe: Recipe) {
-  const ctx = new OfflineAudioContext(1, 1, 8000);
-  const s = new Session(ctx, ctx.destination, recipe, makeNoiseBuffers(ctx, 0.1), { intensity: 0, binaural: false });
+  const s = new Sequencer(recipe);
   const barSec = (60 / recipe.tempo) * 4;
-  return { cls: s.form.cls, duration: s.duration, sections: s.form.sections.map((x) => ({ kind: x.kind, start: x.start, bars: x.bars, at: +(x.start * barSec).toFixed(1), energy: x.energy, phrase: x.phrase, layers: Object.entries(x.layers).filter(([, v]) => v).map(([k]) => k).join(','), drums: x.drums })) };
+  return {
+    cls: s.form.cls,
+    duration: s.duration,
+    sections: s.form.sections.map((x) => ({
+      kind: x.kind, start: x.start, bars: x.bars, at: +(x.start * barSec).toFixed(1), energy: x.energy, phrase: x.phrase,
+      layers: Object.entries(x.layers).filter(([, v]) => v).map(([k]) => k).join(','), drums: x.drums,
+      hook: x.hook, harmony: x.reharm ? 'reharm' : x.altHarmony ? 'alt' : 'main', pedal: x.pedal,
+      chords: [...new Set(s.harmony.chords.slice(x.start, x.start + x.bars).map((c) => c.name))].join(' '),
+    })),
+  };
 }

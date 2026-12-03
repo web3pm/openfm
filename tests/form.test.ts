@@ -104,3 +104,46 @@ describe('song form', () => {
     }
   });
 });
+
+describe('evolution, tension and salience', () => {
+  const plan = (r: ReturnType<typeof generateRecipe>, seed: number) => planForm(r, trackBars(r, new Rng(seed)));
+
+  it('evolution brings new material: reharmonised sections and development phrases', () => {
+    let lowNew = 0, highNew = 0;
+    for (const seed of [1, 2, 3, 4, 5, 6]) {
+      const base = generateRecipe('creative', 'house', seed);
+      const lo = plan({ ...base, evolution: 0.1 }, seed), hi = plan({ ...base, evolution: 0.9 }, seed);
+      const count = (f: typeof lo) => f.sections.filter((s) => s.reharm).length + f.sections.filter((s) => s.layers.lead && s.phrase === 1).length;
+      lowNew += count(lo);
+      highNew += count(hi);
+      expect(hi.drift).toBeGreaterThan(lo.drift);
+    }
+    expect(highNew).toBeGreaterThan(lowNew);
+  });
+
+  it('the tension curve climbs through builds and peaks at drops', () => {
+    for (const seed of [1, 2, 3]) {
+      const r = generateRecipe('energize', 'electronic', seed);
+      const f = plan(r, seed);
+      expect(f.tension).toHaveLength(f.totalBars);
+      for (const s of f.sections.filter((x) => x.kind === 'build')) {
+        const t = f.tension.slice(s.start, s.start + s.bars);
+        for (let i = 1; i < t.length; i++) expect(t[i]).toBeGreaterThanOrEqual(t[i - 1]);
+        expect(t.at(-1)!).toBeGreaterThan(0.9);
+      }
+      const brk = f.sections.find((x) => x.kind === 'break')!;
+      const peak = f.sections.find((x) => x.kind === 'peak')!;
+      expect(f.tension[peak.start]).toBeGreaterThan(f.tension[brk.start + brk.bars - 1 - 4]);
+    }
+  });
+
+  it('focus moods introduce no new development material after a few minutes (only the planned peak variation)', () => {
+    for (const seed of [1, 2, 3, 4]) {
+      const r = generateRecipe('deep-work', 'electronic', seed);
+      const f = plan({ ...r, evolution: 0.9 }, seed);
+      const barSec = (60 / r.tempo) * 4;
+      for (const s of f.sections) if ((s.start * barSec) / 60 > 2.5) expect(s.phrase).not.toBe(1);
+      expect(f.salience).toBeLessThan(0.3);
+    }
+  });
+});

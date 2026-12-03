@@ -207,8 +207,9 @@ export function generateRecipe(mood: Mood, genre: Genre, seed: number): Recipe {
     if (!calm) {
       finalBass = 'groove';
       arpPattern = rng.chance(0.65) ? 'chords' : rng.pick(['updown', 'pulse'] as const);
-      if (arpPattern !== 'chords') arpTimbre = 'mallet';
       finalLead = rng.chance(0.75) ? 'mallet' : 'bell';
+      // Two mallets in the same register mask each other: the arp takes a different timbre under a mallet hook.
+      if (arpPattern !== 'chords') arpTimbre = finalLead === 'mallet' ? rng.pick(['pluck', 'soft'] as const) : 'mallet';
       finalTexture = rng.chance(0.75) ? 'none' : 'vinyl';
     } else {
       arpTimbre = 'mallet';

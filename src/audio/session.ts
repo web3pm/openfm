@@ -1,68 +1,13 @@
 import { syncedNeuralRate, type Recipe } from '../recipe/schema';
-import { LAYERS, planForm, sectionAt, trackBars, type DrumVariant, type Form, type LayerName, type Section } from './form';
+import { LAYERS, sectionAt, type Form, type LayerName } from './form';
 import {
   arpNote, bassNote, drum, impact, leadNote, makeImpulse, padNote, riser, startTexture, textureEvent,
-  type DrumHit, type SharedBuffers,
+  type SharedBuffers,
 } from './instruments';
-import { Melody, chordWindow, progressionWindows, type MelodyMode, type Phrase } from './melody';
+import type { Melody } from './melody';
 import { Rng } from './rng';
-import { chordOnDegree, degreeToMidi, midiToFreq, noteIndex, voiceLead } from './theory';
-
-type Pattern = Partial<Record<DrumHit, string>>;
-
-/**
- * 16-step drum patterns. x = hit, o = soft hit, . = rest.
- * `main` is the core groove; `full` adds percussion for lifts and peaks.
- */
-const DRUMS: Record<string, { main: Pattern; full: Pattern }> = {
-  minimal: {
-    main: { kick: 'x.......x.......', hat: '..o...o...o...o.', rim: '....o.......o...', shaker: 'o.o.o.o.o.o.o.o.' },
-    full: { clap: '....o.......o...', openhat: '..........o.....' },
-  },
-  four: {
-    main: { kick: 'x...x...x...x...', hat: '..x...x...x...x.', clap: '....x.......x...', shaker: 'ooooooooooooooo.' },
-    full: { openhat: '..o...o...o...o.', conga: '...o..o....o..o.' },
-  },
-  // Deep / melodic house: offbeat open hats, shuffled closed hats, congas in the full groove.
-  deep: {
-    main: { kick: 'x...x...x...x...', clap: '....x.......x...', hat: 'o..oo..oo..oo..o', openhat: '..x...x...x...x.', shaker: 'oooooooooooooooo' },
-    full: { conga: '...o..x....o.x..', congalo: '......o.o.....o.', tom: '..............o.' },
-  },
-  breaks: {
-    main: { kick: 'x.....x...x.....', snare: '....x.......x..o', hat: 'x.x.x.x.x.x.x.xo' },
-    full: { openhat: '......o.......o.', shaker: 'oooooooooooooooo' },
-  },
-  lofi: {
-    main: { kick: 'x......x..x.....', snare: '....x.......x...', hat: 'o.o.o.o.o.o.o.oo' },
-    full: { shaker: '..o...o...o...o.', openhat: '..............o.' },
-  },
-  halftime: {
-    main: { kick: 'x.........x.....', snare: '........x.......', hat: 'o...o...o...o...', shaker: '..o...o...o...o.' },
-    full: { hat: 'o.o.o.o.o.o.o.o.', tom: '.............o..' },
-  },
-};
-
-type DrumSet = Record<Exclude<DrumVariant, 'build'>, Pattern>;
-
-function buildDrumSet(style: string): DrumSet {
-  const d = DRUMS[style] ?? DRUMS.minimal;
-  const fourish = style === 'four' || style === 'deep' || style === 'minimal';
-  return {
-    main: d.main,
-    full: { ...d.main, ...d.full },
-    // Intros/outros/focus-breaks: kick (or a light kick) and one hat line.
-    sparse: {
-      kick: fourish ? d.main.kick : 'x.........x.....',
-      ...(d.main.hat ? { hat: d.main.hat } : {}),
-      ...(style === 'deep' ? { openhat: d.main.openhat } : {}),
-    },
-  };
-}
-
-/** Offbeat chord-stab rhythms for the house "chords" arp pattern. */
-const STAB_RHYTHMS = ['..x....x..x.....', '...x..x....x..x.', '..x..x....x.....', 'x..x..x...x.....'];
-/** Syncopated deep-house bass rhythms (one bar). */
-const GROOVE_RHYTHMS = ['x..x..x...x..x..', '..x..x....x..x.x', 'x.....x.x.....x.', '...x..x...x...x.', 'x..x....x.x..x..'];
+import { Sequencer, type SeqEvent } from './sequencer';
+import { midiToFreq } from './theory';
 
 export interface SessionOptions {
   intensity: number; // final AM depth 0..1
@@ -71,19 +16,33 @@ export interface SessionOptions {
   loop?: boolean;
 }
 
+/** Nominal send levels per layer: [reverb, delay]. */
+function sendLevels(space: number): Record<LayerName, [number, number]> {
+  return {
+    pad: [0.45 + space * 0.45, 0],
+    bass: [0.04, 0],
+    arp: [0.3 + space * 0.3, 0.32],
+    lead: [0.4 + space * 0.35, 0.25],
+    drums: [0.08 + space * 0.1, 0],
+    texture: [0.1, 0],
+  };
+}
+
 /**
- * One playing track. Owns its own effects and sequencer and follows a planned
- * song form (see form.ts); the Engine crossfades between Sessions.
+ * One playing track: renders the Sequencer's events with Web Audio. Owns its
+ * own effects (convolution reverb, ping-pong delay, sidechain pump), the
+ * neural amplitude modulation and the texture bed. The Engine crossfades
+ * between Sessions.
  */
 export class Session {
   readonly output: GainNode;
   readonly neuralRate: number;
   readonly form: Form;
+  readonly melody: Melody | null;
+  readonly seq: Sequencer;
   private readonly ctx: BaseAudioContext;
   private readonly r: Recipe;
   private readonly buffers: SharedBuffers;
-  private readonly rng: Rng;
-  private readonly melodyRng: Rng;
   private readonly drumRng: Rng;
   private readonly texRng: Rng;
 
@@ -95,13 +54,13 @@ export class Session {
   private readonly amOsc: OscillatorNode;
   private readonly reverbIn: GainNode;
   private readonly delayIn: GainNode;
+  private readonly arpDelaySend: GainNode | null = null;
   private binauralNodes: { oscs: OscillatorNode[]; gain: GainNode } | null = null;
   private stopTexture: (at: number) => void = () => {};
   private disposables: AudioScheduledSourceNode[] = [];
 
   private readonly stepDur: number;
   private readonly barDur: number;
-  private readonly rootMidi: number;
   private t0 = 0;
   /** Context time at which form bar 0 (virtually) started; shifts when looping. */
   private formT0 = 0;
@@ -109,56 +68,19 @@ export class Session {
   private nextTime = 0;
   private started = false;
   private stopped = false;
-  private ended = false;
-  private loop: boolean;
-
-  // Arrangement state
-  private formBar = -1;
-  private section: Section;
-  private sectionIdx = -1;
-  private prevEnergy = 0.3;
-  private active: Record<LayerName, boolean> = { pad: false, bass: false, arp: false, lead: false, drums: false, texture: false };
-  private readonly drumSet: DrumSet;
-
-  // Harmony / melody state
-  private readonly mainProg: number[];
-  private readonly altProg: number[];
-  private progression: number[];
-  private chordIdx = -1;
-  private barsToChord = 0;
-  private voicing: number[] = [];
-  private chordTones: number[] = [];
-  private arpIdx = 0;
-  private arpDir = 1;
-  /** The lead's melody (null when the recipe has no lead), and the 4-bar phrase currently playing. */
-  readonly melody: Melody | null;
-  private phrase: Phrase | null = null;
-  private readonly groove: { onsets: boolean[]; offsets: number[] };
-  private readonly stab: string;
 
   constructor(ctx: BaseAudioContext, dest: AudioNode, recipe: Recipe, buffers: SharedBuffers, opts: SessionOptions) {
-    this.loop = opts.loop ?? false;
     this.ctx = ctx;
     this.r = recipe;
     this.buffers = buffers;
+    this.seq = new Sequencer(recipe, { loop: opts.loop ?? false });
+    this.form = this.seq.form;
+    this.melody = this.seq.melody;
     const base = new Rng(recipe.seed);
-    this.rng = base.fork(1);
-    this.melodyRng = base.fork(2);
-    this.drumRng = base.fork(3);
+    this.drumRng = base.fork(6);
     this.texRng = base.fork(4);
-    this.mainProg = [...recipe.progression];
-    const rot = recipe.progression.length >= 4 ? 2 : 1;
-    this.altProg = [...recipe.progression.slice(rot), ...recipe.progression.slice(0, rot)];
-    this.progression = this.mainProg;
-    this.form = planForm(recipe, trackBars(recipe, base.fork(5)));
-    this.section = this.form.sections[0];
-    this.drumSet = buildDrumSet(recipe.layers.drums.style);
-    this.melody = this.makeMelody();
-    this.groove = this.makeGroove();
-    this.stab = this.rng.pick(STAB_RHYTHMS);
-    this.stepDur = 60 / recipe.tempo / 4;
-    this.barDur = this.stepDur * 16;
-    this.rootMidi = 48 + noteIndex(recipe.key); // C3..B3
+    this.stepDur = this.seq.stepDur;
+    this.barDur = this.seq.barDur;
     this.neuralRate = syncedNeuralRate(recipe);
 
     // ---- graph ----
@@ -217,14 +139,7 @@ export class Session {
     fxVerb.gain.value = 0.5;
     this.fx.connect(fxVerb).connect(this.reverbIn);
 
-    const sends: Record<LayerName, [number, number]> = {
-      pad: [0.45 + recipe.space * 0.45, 0],
-      bass: [0.04, 0],
-      arp: [0.3 + recipe.space * 0.3, 0.32],
-      lead: [0.4 + recipe.space * 0.35, 0.25],
-      drums: [0.08 + recipe.space * 0.1, 0],
-      texture: [0.1, 0],
-    };
+    const sends = sendLevels(recipe.space);
     this.layerGain = {} as Record<LayerName, GainNode>;
     for (const name of LAYERS) {
       const g = ctx.createGain();
@@ -242,6 +157,7 @@ export class Session {
         const s = ctx.createGain();
         s.gain.value = dly;
         g.connect(s).connect(this.delayIn);
+        if (name === 'arp') this.arpDelaySend = s;
       }
       this.layerGain[name] = g;
     }
@@ -249,7 +165,7 @@ export class Session {
   }
 
   private layerLevel(name: LayerName): number {
-    const scale: Record<LayerName, number> = { pad: 1, bass: 1, arp: 1, lead: 1, drums: 0.9, texture: 0.7 };
+    const scale: Record<LayerName, number> = { pad: 1, bass: 1, arp: 1, lead: this.seq.leadScale, drums: 0.9, texture: 0.7 };
     return this.r.layers[name].level * scale[name];
   }
 
@@ -331,16 +247,16 @@ export class Session {
   }
 
   setLoop(on: boolean) {
-    this.loop = on;
+    this.seq.setLoop(on);
   }
 
   get looping() {
-    return this.loop;
+    return this.seq.looping;
   }
 
   /** Length of the full track in seconds. */
   get duration() {
-    return this.form.totalBars * this.barDur;
+    return this.seq.duration;
   }
 
   /** Seconds into the track's form at context time `now`. */
@@ -367,8 +283,11 @@ export class Session {
   /** Schedule every 16th-note step that starts before `until` (seconds, context time). */
   scheduleUntil(until: number) {
     if (!this.started || this.stopped) return;
-    while (this.nextTime < until && !this.ended) {
-      this.scheduleStep(this.step, this.nextTime);
+    while (this.nextTime < until && !this.seq.ended) {
+      for (const ev of this.seq.step(this.step)) this.render(ev);
+      if (this.r.layers.texture.type !== 'none') {
+        textureEvent(this.ctx, this.layerGain.texture, this.r.layers.texture.type, this.nextTime + this.texRng.range(0, this.stepDur), this.buffers, this.texRng);
+      }
       this.step++;
       this.nextTime = this.t0 + this.step * this.stepDur;
     }
@@ -376,221 +295,49 @@ export class Session {
 
   // ------------------------------------------------------------------------
 
-  private rampLayer(name: LayerName, on: boolean, t: number, time: number) {
-    const target = on ? this.layerLevel(name) : 0;
-    const g = this.layerGain[name].gain;
-    g.setTargetAtTime(target, t, Math.max(0.01, time / 3));
-  }
-
-  /** Called on every bar line. Advances the form and handles section changes. */
-  private onBar(time: number) {
-    this.formBar++;
-    const f = this.form;
-    if (this.loop && (this.formBar === f.outroStart || this.formBar >= f.totalBars)) {
-      this.formBar = f.loopStart;
-      this.formT0 = time - f.loopStart * this.barDur;
-    }
-    if (this.formBar >= f.totalBars) {
-      this.ended = true;
-      for (const n of LAYERS) this.rampLayer(n, false, time, this.barDur * 2);
-      return;
-    }
-    const { section, index } = sectionAt(f, this.formBar);
-    if (index !== this.sectionIdx) this.enterSection(section, index, time);
-    if (this.barsToChord <= 0) {
-      this.nextChord(time);
-      this.barsToChord = this.r.chordBars * (section.slowHarmony ? 2 : 1);
-    }
-    this.barsToChord--;
-  }
-
-  private enterSection(s: Section, index: number, time: number) {
-    const prev = this.sectionIdx >= 0 ? this.section : null;
-    this.prevEnergy = prev ? this.energyAt(this.formBar - 1) : 0.25;
-    this.section = s;
-    this.sectionIdx = index;
-    const dropIn = prev?.kind === 'build' || s.impact;
-    for (const n of LAYERS) {
-      if (s.layers[n] === this.active[n]) continue;
-      // Drops land instantly; otherwise layers glide in/out over a bar or two.
-      const time2 = dropIn ? 0.03 : n === 'drums' ? (s.layers[n] ? 0.05 : this.barDur * 0.5) : this.barDur * (s.layers[n] ? 1.5 : 2);
-      this.rampLayer(n, s.layers[n], time, time2);
-    }
-    this.active = { ...s.layers };
-    // Harmony restarts on every section so phrases line up with chord cycles.
-    const prog = s.altHarmony ? this.altProg : this.mainProg;
-    if (prog !== this.progression || !prev || prev.slowHarmony !== s.slowHarmony) {
-      this.progression = prog;
-      this.chordIdx = -1;
-    }
-    this.barsToChord = 0;
-    if (s.impact && this.r.layers.drums.level > 0) impact(this.ctx, this.fx, time, this.buffers, 0.6 + 0.4 * this.r.layers.drums.level);
-    if (s.riser) riser(this.ctx, this.fx, time, s.bars * this.barDur, this.buffers, 0.05 + 0.04 * this.r.layers.drums.level);
-  }
-
-  /** Section energy at a form bar: eases in from the previous section, builds ramp toward the next. */
-  private energyAt(bar: number): number {
-    const s = this.section;
-    const k = bar - s.start;
-    if (s.kind === 'build') {
-      const next = this.form.sections[this.sectionIdx + 1]?.energy ?? s.energy;
-      return s.energy + (next - s.energy) * Math.min(1, k / s.bars);
-    }
-    const ramp = Math.min(1, (k + 1) / 2);
-    return this.prevEnergy + (s.energy - this.prevEnergy) * ramp;
-  }
-
-  private brightAt(bar: number): number {
-    const e = this.energyAt(bar);
-    const drift = Math.sin((bar / 32) * Math.PI * 2) * 0.06;
-    return Math.min(1, Math.max(0.05, this.r.brightness * (0.7 + 0.45 * e + drift)));
-  }
-
-  private scheduleStep(step: number, time: number) {
-    const r = this.r;
-    const s16 = step % 16;
-    if (s16 === 0) this.onBar(time);
-    if (this.ended) return;
-
-    let t = time;
-    if (step % 2 === 1) t += r.swing * this.stepDur * 0.66;
-    if (r.genre === 'lofi') t += this.drumRng.range(-0.006, 0.006);
-    t = Math.max(t, time);
-    const sec = this.section;
-    const bar = this.formBar;
-    const energy = this.energyAt(bar);
-    const bright = this.brightAt(bar);
-    const barInSection = bar - sec.start;
-
-    // ---- bass ----
-    if (this.active.bass && this.chordTones.length) {
-      const root = this.chordTones[0];
-      const bassMidi = 36 + ((root - 36) % 12 + 12) % 12; // C2..B2
-      const style = r.layers.bass.style;
-      if (style === 'pulse' && step % 2 === 0) {
-        const accent = s16 % 4 === 0 ? 1 : 0.7;
-        const n = s16 === 14 && this.rng.chance(0.3) ? bassMidi + 7 : bassMidi;
-        bassNote(this.ctx, this.layerGain.bass, midiToFreq(n), t, this.stepDur * 1.6, 'pulse', bright, accent);
-      } else if (style === 'rolling' && s16 % 4 !== 0) {
-        bassNote(this.ctx, this.layerGain.bass, midiToFreq(bassMidi + (s16 % 4 === 3 && this.rng.chance(0.25) ? 12 : 0)), t, this.stepDur * 0.9, 'rolling', bright, s16 % 4 === 2 ? 1 : 0.75);
-      } else if (style === 'groove' && this.groove.onsets[s16]) {
-        let len = 1;
-        while (len < 3 && !this.groove.onsets[(s16 + len) % 16]) len++;
-        const n = bassMidi + this.groove.offsets[s16];
-        bassNote(this.ctx, this.layerGain.bass, midiToFreq(n), t, this.stepDur * len * 0.92, 'pulse', bright * 0.85 + 0.1, s16 % 4 === 0 ? 0.85 : 1);
+  private render(ev: SeqEvent) {
+    const ctx = this.ctx;
+    const L = this.r.layers;
+    const t = this.t0 + ev.time;
+    switch (ev.kind) {
+      case 'pad':
+        padNote(ctx, this.layerGain.pad, midiToFreq(ev.midi), t, ev.dur, L.pad.timbre, ev.bright, ev.vel);
+        break;
+      case 'bass':
+        bassNote(ctx, this.layerGain.bass, midiToFreq(ev.midi), t, ev.dur, ev.style, ev.bright, ev.vel);
+        break;
+      case 'arp':
+        arpNote(ctx, this.layerGain.arp, midiToFreq(ev.midi), t, ev.dur, L.arp.timbre, ev.bright, ev.vel);
+        break;
+      case 'lead':
+        leadNote(ctx, this.layerGain.lead, midiToFreq(ev.midi), t, ev.dur, L.lead.timbre, ev.bright, ev.vel, this.buffers);
+        break;
+      case 'drum': {
+        const lofi = L.drums.style === 'lofi' || this.r.genre === 'lofi';
+        drum(ctx, this.layerGain.drums, ev.hit, t, ev.vel, this.buffers, lofi, this.drumRng);
+        if (ev.hit === 'kick') this.duck(t);
+        break;
       }
-    }
-
-    // ---- arp / chord stabs ----
-    if (this.active.arp && this.chordTones.length) {
-      const pat = r.layers.arp.pattern;
-      if (pat === 'chords') {
-        if (this.stab[s16] === 'x' && !(sec.kind === 'break' && this.drumRng.chance(0.4))) {
-          const notes = voiceLead(this.chordTones.map((n) => n + 12), this.rootMidi + 19);
-          const vel = 0.85 / Math.sqrt(notes.length / 2);
-          for (const n of notes) arpNote(this.ctx, this.layerGain.arp, midiToFreq(n), t, this.stepDur * 1.4, r.layers.arp.timbre, bright, vel);
-        }
-      } else {
-        const every = r.layers.arp.rate === '1/16' ? 1 : r.layers.arp.rate === '1/8' ? 2 : 4;
-        const skip = (1 - r.density) * 0.45 + (1 - energy) * 0.2;
-        if (step % every === 0 && !this.rng.chance(skip)) {
-          const notes = this.arpNotes();
-          let n: number;
-          if (pat === 'random') n = this.rng.pick(notes);
-          else if (pat === 'pulse') n = s16 % 8 === 0 ? notes[0] : notes[s16 % 3 === 0 ? 2 : 1];
-          else {
-            n = notes[((this.arpIdx % notes.length) + notes.length) % notes.length];
-            if (pat === 'up') this.arpIdx++;
-            else if (pat === 'down') this.arpIdx--;
-            else {
-              this.arpIdx += this.arpDir;
-              if (this.arpIdx >= notes.length - 1 || this.arpIdx <= 0) this.arpDir *= -1;
-            }
-          }
-          const vel = (s16 % 4 === 0 ? 1 : 0.72) * this.rng.range(0.85, 1) * (0.8 + 0.25 * energy);
-          arpNote(this.ctx, this.layerGain.arp, midiToFreq(n), t, this.stepDur * every, r.layers.arp.timbre, bright, vel);
-        }
+      case 'layer': {
+        const target = ev.on ? this.layerLevel(ev.layer) : 0;
+        this.layerGain[ev.layer].gain.setTargetAtTime(target, t, Math.max(0.01, ev.ramp / 3));
+        break;
       }
-    }
-
-    // ---- lead: 4-bar phrases aligned to the section ----
-    if (this.active.lead && r.layers.lead.timbre !== 'none') {
-      // Pick up the phrase for the next four bars at each phrase start, fitted to the chords that will play.
-      if (this.melody && (!this.phrase || (s16 === 0 && barInSection % 4 === 0))) {
-        const cb = r.chordBars * (sec.slowHarmony ? 2 : 1);
-        this.phrase = this.melody.phrase(sec.phrase, chordWindow(this.progression, Math.max(0, this.chordIdx), this.barsToChord, cb));
-      }
-      const phrase = this.phrase ?? [];
-      const pos = (barInSection % 4) * 16 + s16;
-      const deg = phrase[pos] ?? null;
-      if (deg !== null) {
-        let len = 1;
-        while (len < 8 && (phrase[(pos + len) % 64] ?? null) === null) len++;
-        const base = r.genre === 'house' ? this.rootMidi + 12 : this.rootMidi + 24;
-        leadNote(this.ctx, this.layerGain.lead, midiToFreq(degreeToMidi(base, r.scale, deg)), t, len * this.stepDur, r.layers.lead.timbre, bright, this.melodyRng.range(0.8, 1), this.buffers);
-      }
-    }
-
-    // ---- drums ----
-    if (this.active.drums) this.scheduleDrums(s16, t, sec, barInSection, energy);
-
-    // ---- texture events ----
-    if (r.layers.texture.type !== 'none') {
-      textureEvent(this.ctx, this.layerGain.texture, r.layers.texture.type, time + this.texRng.range(0, this.stepDur), this.buffers, this.texRng);
-    }
-  }
-
-  private scheduleDrums(s16: number, t: number, sec: Section, barInSection: number, energy: number) {
-    const r = this.r;
-    const style = r.layers.drums.style;
-    const lofi = style === 'lofi' || r.genre === 'lofi';
-    const lastBar = barInSection === sec.bars - 1;
-    const fourish = style === 'four' || style === 'deep' || style === 'minimal';
-    const hit = (h: DrumHit, vel: number) => {
-      drum(this.ctx, this.layerGain.drums, h, t, vel, this.buffers, lofi, this.drumRng);
-      if (h === 'kick') this.duck(t);
-    };
-
-    if (sec.drums === 'build') {
-      // Kick + hats keep time; a snare/clap roll accelerates and swells; the last beat drops out.
-      const p = (barInSection * 16 + s16) / (sec.bars * 16);
-      const drop = lastBar && s16 >= 12;
-      if (!drop) {
-        const k = this.drumSet.main.kick?.[s16];
-        if (k && k !== '.' && fourish) hit('kick', 0.9);
-        const hh = this.drumSet.main.hat?.[s16];
-        if (hh && hh !== '.') hit('hat', 0.45 + 0.3 * p);
-        const every = p < 0.5 ? 4 : p < 0.8 ? 2 : 1;
-        if (s16 % every === 0) hit(fourish ? 'clap' : 'snare', 0.15 + 0.55 * p);
-      }
-      return;
-    }
-
-    const pat = this.drumSet[sec.drums];
-    const fillZone = sec.fill && lastBar && s16 >= 12;
-    const formCls = this.form.cls;
-    for (const [h, line] of Object.entries(pat) as [DrumHit, string][]) {
-      const c = line[s16];
-      if (c === '.') continue;
-      if (h === 'shaker' && this.drumRng.chance(1 - r.density)) continue;
-      // Dance fills drop the kick on the last beat so the next downbeat hits harder.
-      if (fillZone && formCls === 'dance' && h === 'kick') continue;
-      let vel = (c === 'x' ? 1 : 0.55) * this.drumRng.range(0.85, 1);
-      if (h !== 'kick') vel *= 0.85 + 0.2 * energy;
-      hit(h, vel);
-    }
-    if (sec.drums !== 'sparse' && s16 % 2 === 1 && this.drumRng.chance(r.density * 0.2 * energy)) hit('hat', 0.28);
-
-    if (fillZone) {
-      const i = s16 - 12;
-      if (formCls === 'dance') {
-        if (style === 'deep' || style === 'four') hit((['conga', 'conga', 'congalo', 'tom'] as DrumHit[])[i], 0.55 + i * 0.12);
-        else hit(lofi ? 'snare' : 'clap', 0.3 + i * 0.15);
-      } else if (formCls === 'steady') {
-        // Focus: a barely-there lift. An open hat and a rim tick, no interruption.
-        if (i === 2) hit('openhat', 0.45);
-        if (i === 3) hit('rim', 0.5);
-      }
+      case 'impact':
+        impact(ctx, this.fx, t, this.buffers, 0.6 + 0.4 * L.drums.level);
+        break;
+      case 'riser':
+        riser(ctx, this.fx, t, ev.dur, this.buffers, 0.05 + 0.04 * L.drums.level);
+        break;
+      case 'mix':
+        this.reverbIn.gain.setTargetAtTime(ev.wet, t, this.barDur / 3);
+        this.arpDelaySend?.gain.setTargetAtTime(sendLevels(this.r.space).arp[1] * ev.arpDelay, t, this.barDur / 3);
+        break;
+      case 'loop':
+        this.formT0 = this.t0 + ev.formT0;
+        break;
+      case 'end':
+        break;
     }
   }
 
@@ -602,80 +349,5 @@ export class Session {
     g.setValueAtTime(1, t);
     g.linearRampToValueAtTime(1 - depth, t + 0.01);
     g.setTargetAtTime(1, t + 0.03, this.stepDur * 0.9);
-  }
-
-  private nextChord(t: number) {
-    this.chordIdx = (this.chordIdx + 1) % this.progression.length;
-    const degree = this.progression[this.chordIdx];
-    // Seventh chords for house/creative colour; triads for calm moods; otherwise per-chord seeded choice.
-    const size = this.r.mood === 'sleep' || this.r.mood === 'meditate' ? 3
-      : this.r.genre === 'house' ? 4 : (this.r.seed + this.chordIdx) % 2 === 0 ? 4 : 3;
-    const chord = chordOnDegree(this.rootMidi, this.r.scale, degree, size);
-    const center = this.voicing.length ? this.voicing.reduce((a, b) => a + b, 0) / this.voicing.length : this.rootMidi + 12;
-    this.voicing = voiceLead(chord, Math.max(this.rootMidi + 5, Math.min(this.rootMidi + 17, center)));
-    this.chordTones = chord;
-    const dur = this.barDur * this.r.chordBars * (this.section.slowHarmony ? 2 : 1);
-    const bright = this.brightAt(this.formBar);
-    if (this.active.pad && this.r.layers.pad.timbre !== 'none') {
-      const vel = 1 / Math.sqrt(this.voicing.length / 2);
-      for (const n of this.voicing) padNote(this.ctx, this.layerGain.pad, midiToFreq(n), t, dur, this.r.layers.pad.timbre, bright, vel);
-    }
-    if (this.active.bass && this.r.layers.bass.style === 'sub') {
-      const root = 36 + ((chord[0] - 36) % 12 + 12) % 12;
-      bassNote(this.ctx, this.layerGain.bass, midiToFreq(root), t, dur, 'sub', bright, 1);
-    }
-  }
-
-  private arpNotes(): number[] {
-    const base = this.chordTones.map((n) => n + 12);
-    return [...base, ...base.map((n) => n + 12)].slice(0, this.r.mood === 'sleep' ? 4 : 6);
-  }
-
-  /** One-bar syncopated bassline: rhythm + intervals (root, octave, fifth, seventh) above the chord root. */
-  private makeGroove() {
-    const rng = this.rng.fork(9);
-    const rhythm = rng.pick(GROOVE_RHYTHMS);
-    const onsets = [...rhythm].map((c) => c === 'x');
-    const minorish = ['minor', 'dorian', 'phrygian', 'harmonicMinor', 'minorPentatonic'].includes(this.r.scale);
-    const choices = [0, 0, 0, 12, 7, minorish ? 10 : 5];
-    let first = true;
-    const offsets = onsets.map((on) => {
-      if (!on) return 0;
-      if (first) { first = false; return 0; }
-      return rng.pick(choices);
-    });
-    return { onsets, offsets };
-  }
-
-  /**
-   * Compose the lead melody: many candidate hooks, scored over the chord
-   * windows this track will actually play, one picked by weighted chance.
-   */
-  private makeMelody(): Melody | null {
-    const r = this.r;
-    if (r.layers.lead.timbre === 'none' || r.layers.lead.level <= 0.01) return null;
-    const style = r.layers.lead.melody ?? 'auto';
-    const mode: MelodyMode = style !== 'auto' ? style
-      : (r.genre === 'house' || r.genre === 'electronic' || r.genre === 'lofi') && this.form.cls !== 'calm' ? 'hook' : 'walk';
-    const defaults: Record<Recipe['mood'], number> = {
-      focus: 0.15, 'deep-work': 0.15, creative: 0.45, relax: 0.2, meditate: 0.1, sleep: 0.1, energize: 0.25,
-    };
-    const contexts: number[][] = [];
-    const secs = this.form.sections.filter((s) => s.layers.lead);
-    for (const prog of [this.mainProg, this.altProg]) {
-      for (const slow of [false, true]) {
-        const used = secs.some((s) => (s.altHarmony ? this.altProg : this.mainProg) === prog && s.slowHarmony === slow);
-        if (used) contexts.push(...progressionWindows(prog, r.chordBars * (slow ? 2 : 1)));
-      }
-    }
-    return new Melody(this.melodyRng.fork(3), {
-      scale: r.scale,
-      genre: r.genre,
-      mode,
-      density: r.density,
-      adventure: r.layers.lead.adventure ?? defaults[r.mood],
-      sevenths: r.genre === 'house',
-      contexts: contexts.length ? contexts : progressionWindows(this.mainProg, r.chordBars),
-    });
   }
 }

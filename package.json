@@ -9,7 +9,8 @@
     "test": "vitest run",
     "typecheck": "tsc",
     "skill": "node scripts/build-skill.mjs",
-    "smoke": "node scripts/smoke.mjs"
+    "smoke": "node scripts/smoke.mjs",
+    "metrics": "METRICS_REPORT=1 vitest run tests/metrics.test.ts -t 'metrics report' --silent=false"
   },
   "repository": {
     "type": "git",
