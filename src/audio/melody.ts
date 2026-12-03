@@ -33,11 +33,26 @@
  * 1 = next allowed scale note, etc., so pentatonics work the same way as
  * seven-note modes. Output is absolute 0-based scale degrees, as before.
  *
+ * Catchiness follows the earworm research (Jakubowski et al. 2017): a common
+ * overall shape (an arch that rises then falls) carrying one distinctive
+ * interval. A simple expectation model (in the spirit of IDyOM) scores how
+ * predictable the line is, and rewards the middle ground: liking peaks at
+ * medium predictability (Gold et al. 2019).
+ *
+ * `salience` (0–1, by mood) is the melody's attention budget. Focus moods get
+ * repetitive, few-note lines (pulse, pedal, long characters); energize gets the
+ * catchiest candidate.
+ *
+ * Chords are explicit pitch content (see theory.ts `Chord`), so borrowed
+ * chords and secondary dominants are scored correctly. Plain scale degrees are
+ * still accepted and turned into diatonic chords.
+ *
  * Everything here is pure and synchronous; composing takes a few milliseconds.
  */
+import type { HookTreatment } from './form';
 import type { Genre } from '../recipe/schema';
 import { Rng } from './rng';
-import { SCALES, melodicDegrees, type ScaleName } from './theory';
+import { SCALES, chordKey, diatonicChord, melodicDegrees, type Chord, type ScaleName } from './theory';
 
 export type MelodyMode = 'hook' | 'walk';
 /** 64 sixteenth steps (4 bars); a number is a scale degree (0-based, may exceed 6), null = no new note. */
@@ -53,11 +68,15 @@ export interface MelodyOptions {
   adventure: number;
   /** Seventh chords under the melody (sevenths then count as chord tones). */
   sevenths: boolean;
-  /** Four-bar chord contexts (1-based scale degrees per bar) the track will play; used for scoring. */
-  contexts: number[][];
+  /** Four-bar chord contexts (chords, or 1-based scale degrees, per bar) the track will play; used for scoring. */
+  contexts: ChordLike[][];
   /** Candidates to generate. */
   candidates?: number;
+  /** 0–1 attention budget (default 0.5): low = repetitive, few-note lines; high = the catchiest hook. */
+  salience?: number;
 }
+
+export type ChordLike = number | Chord;
 
 // ---------------------------------------------------------------------------
 // Rhythm cells (one bar, 16 steps). Curated per genre: these carry most of the
@@ -355,20 +374,25 @@ export class Melody {
   private readonly onsetJitter: number;
   private readonly semis: readonly number[];
   private readonly cache = new Map<string, Phrase>();
+  private readonly chordCache = new Map<number, Chord>();
+  private readonly sal: number;
 
   constructor(rng: Rng, opts: MelodyOptions) {
     this.o = opts;
     this.allowed = melodicDegrees(opts.scale);
     this.n = this.allowed.length;
     this.semis = SCALES[opts.scale];
-    const contexts = opts.contexts.length ? opts.contexts : [[1, 1, 1, 1]];
+    const contexts = (opts.contexts.length ? opts.contexts : [[1, 1, 1, 1]]).map((w) => w.map((c) => this.chord(c)));
     const count = opts.candidates ?? (opts.mode === 'hook' ? 160 : 120);
 
     // Character first, by weighted chance: candidates then compete within it.
     const pre = rng.fork(11);
+    this.sal = opts.salience ?? 0.5;
     const weights = CHARACTER_WEIGHTS[opts.genre];
     const chars = (Object.keys(weights) as Character[]).filter((c) => opts.mode === 'hook' || WALK_CHARACTERS.includes(c));
-    this.character = pickW(pre, chars, chars.map((c) => weights[c] ?? 0));
+    // The attention budget tilts the character: low-key characters for focus, showy ones for energize.
+    const lean = (c: Character) => (c === 'pulse' || c === 'pedal' || c === 'long' ? 1 + 2.5 * (0.5 - this.sal) : c === 'wide' || c === 'arpeggio' ? 0.4 + 1.2 * this.sal : 1);
+    this.character = pickW(pre, chars, chars.map((c) => Math.max(0.01, (weights[c] ?? 0) * lean(c))));
     this.profile = PROFILES[this.character];
     // Wider characters get more room, but never past an octave and a sixth above the tonic.
     let maxIdx = this.n + 3 + this.profile.extra;
@@ -389,21 +413,34 @@ export class Melody {
     if (contexts.length > 1) for (const p of pool) p.score = this.rate(p.hook, contexts);
     // Probability-weighted choice: the best usually wins; adventure lets runners-up through.
     const best = Math.max(...pool.map((p) => p.score));
-    const temp = 0.06 + 0.45 * opts.adventure;
+    const temp = (0.06 + 0.45 * opts.adventure) * (1.3 - 0.6 * this.sal);
     const chosen = pickW(rng.fork(7), pool, pool.map((p) => Math.exp((p.score - best) / temp)));
     this.hook = chosen.hook;
     this.score = chosen.score;
   }
 
-  /** The phrase (0 = statement, 1 = development) realised over four bars of chords. Cached. */
-  phrase(which: 0 | 1, chords: number[]): Phrase {
-    const key = `${which}:${chords.join(',')}`;
+  /**
+   * The phrase (0 = statement, 1 = development) realised over four bars of
+   * chords, with a hook treatment (see form.ts). Cached.
+   */
+  phrase(which: 0 | 1, chords: ChordLike[], treatment: HookTreatment = 'full'): Phrase {
+    const cs = chords.map((c) => this.chord(c));
+    const t = treatment === 'octave' ? 'full' : treatment; // octave doubling is played by the sequencer
+    const key = `${which}:${t}:${cs.map(chordKey).join(',')}`;
     let p = this.cache.get(key);
     if (!p) {
-      p = this.toDegrees(this.realize(this.hook, which, chords));
+      const full = this.toDegrees(this.realize(this.hook, which, cs));
+      p = t === 'full' ? full : treat(full, t);
       this.cache.set(key, p);
     }
     return p;
+  }
+
+  private chord(c: ChordLike): Chord {
+    if (typeof c !== 'number') return c;
+    let x = this.chordCache.get(c);
+    if (!x) this.chordCache.set(c, (x = diatonicChord(this.o.scale, c, this.o.sevenths ? 4 : 3)));
+    return x;
   }
 
   // ---- pitch helpers (k = index into the melodic scale) ----
@@ -424,12 +461,20 @@ export class Melody {
     return Math.floor(d / 7) * 12 + this.semis[((d % 7) + 7) % 7];
   }
 
-  /** How well a note fits a chord (1-based degree): chord tones 1, sevenths/ninths partial. */
-  private credit(k: number, chord: number): number {
-    const rel = ((((this.deg(k) % 7) - (chord - 1)) % 7) + 7) % 7;
-    if (rel === 0 || rel === 2 || rel === 4) return 1;
-    if (rel === 6) return this.o.sevenths ? 0.75 : 0.35;
-    if (rel === 1) return this.o.genre === 'house' ? 0.35 : 0.2;
+  /** Interval of a note above a chord's root, in semitones (0–11). */
+  private rel(k: number, chord: Chord): number {
+    return (((this.semi(k) - chord.root) % 12) + 12) % 12;
+  }
+
+  /** How well a note fits a chord: triad tones 1, sounding colour tones 0.75, other sevenths/ninths partial, clashes 0. */
+  private credit(k: number, chord: Chord): number {
+    const rel = this.rel(k, chord);
+    const tones = chord.tones.map((t) => t % 12);
+    if (tones.slice(0, 3).includes(rel)) return 1;
+    if (tones.slice(3).includes(rel)) return 0.75;
+    const sev = tones.slice(3).find((t) => t === 10 || t === 11 || t === 9);
+    if (rel === 10 || rel === 11) return sev !== undefined ? 0 : this.o.sevenths ? 0.75 : 0.35;
+    if (rel === 2) return this.o.genre === 'house' ? 0.35 : 0.2;
     return 0;
   }
 
@@ -508,7 +553,7 @@ export class Melody {
    * can: a riff held over a moving chord is where good tension comes from. It
    * only shifts to avoid clashes that would not resolve.
    */
-  private place(rel: number[], cell: boolean[], nominal: number, chord: number, prevLast: number | null): number[] {
+  private place(rel: number[], cell: boolean[], nominal: number, chord: Chord, prevLast: number | null): number[] {
     const { wts } = info(cell, this.o.genre);
     let best: number[] = [];
     let bestScore = -Infinity;
@@ -543,13 +588,12 @@ export class Melody {
    * chord underneath (3rd and 5th favoured). `open`: a half-cadence tone
    * (5th, 3rd or 2nd) that leaves the phrase hanging.
    */
-  private target(end: 'home' | 'chord' | 'open', nominal: number, chord: number): number {
+  private target(end: 'home' | 'chord' | 'open', nominal: number, chord: Chord): number {
     if (end === 'chord') {
       let best = nominal, bestScore = -Infinity;
       for (let k = 0; k <= this.maxIdx; k++) {
         if (this.credit(k, chord) < 1) continue;
-        const rel = ((((this.deg(k) % 7) - (chord - 1)) % 7) + 7) % 7;
-        const sc = (rel === 0 ? 0.6 : 1) - 0.15 * Math.abs(k - nominal);
+        const sc = (this.rel(k, chord) === 0 ? 0.6 : 1) - 0.15 * Math.abs(k - nominal);
         if (sc > bestScore) {
           bestScore = sc;
           best = k;
@@ -576,7 +620,7 @@ export class Melody {
    * chord tone is left alone (that is tension that resolves); one that doesn't
    * is usually nudged onto a neighbouring chord tone.
    */
-  private snap(ks: number[], cell: boolean[], chord: number, rng: Rng, keepLast: boolean) {
+  private snap(ks: number[], cell: boolean[], chord: Chord, rng: Rng, keepLast: boolean) {
     const { wts } = info(cell, this.o.genre);
     for (let j = 0; j < ks.length - (keepLast ? 1 : 0); j++) {
       if (wts[j] < STRONG || this.credit(ks[j], chord) > 0) continue; // colour tones (7ths, 9ths) stay
@@ -596,8 +640,9 @@ export class Melody {
   }
 
   /** k-indices (or null) for 64 steps. */
-  private realize(h: Hook, which: 0 | 1, chords: number[]): (number | null)[] {
-    const rng = new Rng(h.seed ^ (which * 7919) ^ (chords.reduce((a, c) => a * 8 + c, 1) * 104729));
+  private realize(h: Hook, which: 0 | 1, chords: Chord[]): (number | null)[] {
+    const ckey = chords.reduce((a, c) => Math.imul(a, 31) + c.root * 17 + c.tones.length * 5 + c.tones[1] + (c.bass ?? 0) * 3, 1);
+    const rng = new Rng(h.seed ^ (which * 7919) ^ Math.imul(ckey, 104729));
     const out: (number | null)[] = new Array(64).fill(null);
     const lift = which === 1 ? h.lift : 0;
     const base = h.anchor + lift;
@@ -638,14 +683,14 @@ export class Melody {
   // ---- scoring ----
 
   /** Score a hook over the given chord contexts. Higher is better; roughly 0–8. */
-  private rate(h: Hook, contexts: number[][]): number {
+  private rate(h: Hook, contexts: Chord[][]): number {
     let harmony = 0, shape = 0, n = 0;
     for (const which of [0, 1] as const) {
       contexts.forEach((ctx, ci) => {
         const p = this.realize(h, which, ctx);
         harmony += this.tensionScore(p, ctx, which);
         // Shape barely depends on chords: rate it on the first context only.
-        if (ci === 0) shape += this.shapeScore(p);
+        if (ci === 0) shape += this.shapeScore(p) + this.catchScore(p);
         n++;
       });
     }
@@ -662,12 +707,13 @@ export class Melody {
   }
 
   /** Does a non-chord tone resolve: step (or hold, if the chord changes) onto a chord tone? */
-  private resolvesTo(k: number, next: number, nextChord: number): boolean {
+  private resolvesTo(k: number, next: number, nextChord: Chord): boolean {
     return Math.abs(next - k) <= 1 && this.credit(next, nextChord) >= STABLE;
   }
 
   /** Strong-beat tension and how it resolves, per phrase. */
-  tension(p: (number | null)[], chords: number[]) {
+  tension(p: (number | null)[], chordsIn: ChordLike[]) {
+    const chords = chordsIn.map((c) => this.chord(c));
     const notes = this.notesOf(p);
     const chordAt = (s: number) => chords[Math.floor(s / 16)] ?? chords[0];
     let strong = 0, tense = 0, unresolved = 0;
@@ -693,7 +739,7 @@ export class Melody {
    * weight off the chord (more with adventure), clashes that step onto a chord
    * tone, tension in the middle of the phrase, release at the end.
    */
-  private tensionScore(p: (number | null)[], chords: number[], which: 0 | 1): number {
+  private tensionScore(p: (number | null)[], chords: Chord[], which: 0 | 1): number {
     const t = this.tension(p, chords);
     const target = 0.2 + 0.25 * this.o.adventure;
     let sc = 1.6 * (1 - Math.min(1, Math.abs(t.share - target) / 0.2));
@@ -768,10 +814,137 @@ export class Melody {
     sc += lastDeg === 0 || lastDeg === 2 || lastDeg === 4 ? 0.3 : 0;
     return sc;
   }
+
+  /**
+   * Catchiness and attention, weighted by the salience budget:
+   * - an arch: the middle of the phrase sits higher than its start and end;
+   * - one distinctive interval (rare for this character), not many;
+   * - medium predictability under a simple expectation model;
+   * - a cap on distinct pitches for low-salience (focus) tracks.
+   */
+  private catchScore(p: (number | null)[]): number {
+    const notes = this.notesOf(p);
+    if (notes.length < 4) return 0;
+    const semis = notes.map((x) => this.semi(x.k));
+    const w = 0.4 + 1.2 * this.sal;
+    let sc = 0;
+
+    // Arch contour across the whole phrase.
+    const third = (lo: number, hi: number) => {
+      const xs = semis.filter((_, i) => notes[i].s >= lo && notes[i].s < hi);
+      return xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null;
+    };
+    const a = third(0, 21), b = third(21, 43), c = third(43, 64);
+    if (a !== null && b !== null && c !== null && b >= a && b > c) sc += 0.35 * w;
+
+    // One distinctive interval.
+    const moves = semis.slice(1).map((x, i) => Math.abs(x - semis[i]));
+    const leapy = this.character === 'arpeggio' || this.character === 'wide' || this.character === 'pedal';
+    const rare = moves.filter((m) => (leapy ? m === 8 || m === 9 || m === 10 : m >= 5 && m !== 6 && m !== 11 && m <= 12)).length;
+    if (rare >= 1 && rare <= Math.max(2, moves.length * 0.2)) sc += 0.3 * w;
+
+    // Medium predictability (inverted U).
+    const ic = informationContent(semis);
+    sc += 0.6 * (1 - Math.min(1, Math.abs(ic - IC_TARGET) / 0.9));
+
+    // Attention budget: few distinct pitches for focus.
+    const distinct = new Set(semis).size;
+    const budget = 3 + Math.round(this.sal * 5);
+    if (distinct > budget) sc -= 0.45 * (distinct - budget);
+    return sc;
+  }
+}
+
+/** Typical melodic interval sizes (semitones, either direction) in tonal melodies: small steps dominate. */
+const INTERVAL_PRIOR: Record<number, number> = { 0: 0.17, 1: 0.16, 2: 0.25, 3: 0.12, 4: 0.1, 5: 0.07, 6: 0.01, 7: 0.04, 8: 0.015, 9: 0.015, 10: 0.008, 11: 0.004, 12: 0.02 };
+/** Target mean information content (bits per note): calibrated near the middle of the candidates. */
+export const IC_TARGET = 3.6;
+
+/**
+ * Mean information content of a line, in bits per note: a long-term model
+ * (the prior above) mixed with a short-term model of the line's own
+ * intervals so far, as in IDyOM. Repetition makes a line more predictable.
+ */
+export function informationContent(semis: number[]): number {
+  const seen = new Map<number, number>();
+  let total = 0, n = 0;
+  const K = 3;
+  for (let i = 1; i < semis.length; i++) {
+    const iv = semis[i] - semis[i - 1];
+    const mag = Math.min(12, Math.abs(iv));
+    const prior = (INTERVAL_PRIOR[mag] ?? 0.004) / (mag === 0 ? 1 : 2);
+    const count = seen.get(iv) ?? 0;
+    const p = (prior * K + count) / (K + (i - 1));
+    total += -Math.log2(p);
+    n++;
+    seen.set(iv, count + 1);
+  }
+  return n ? total / n : 0;
+}
+
+/** Hook treatments (see form.ts) applied to a realised four-bar phrase. */
+function treat(p: Phrase, t: Exclude<HookTreatment, 'full' | 'octave'>): Phrase {
+  const out: Phrase = new Array(64).fill(null);
+  if (t === 'tease') {
+    for (let s = 0; s < 32; s++) out[s] = p[s];
+    return out;
+  }
+  if (t === 'sparse') {
+    // Structural notes only, held: on the beat, or the first note of each bar.
+    for (let bar = 0; bar < 4; bar++) {
+      let first = true;
+      for (let s = bar * 16; s < bar * 16 + 16; s++) {
+        if (p[s] === null) continue;
+        if (first || s % 4 === 0) out[s] = p[s];
+        first = false;
+      }
+    }
+    return out;
+  }
+  // fragment: the opening notes, repeated faster and faster, dropping out before the end.
+  const head: { s: number; d: number }[] = [];
+  for (let s = 0; s < 16 && head.length < 3; s++) {
+    const d = p[s];
+    if (d !== null) head.push({ s, d });
+  }
+  if (!head.length) return p;
+  const start = head[0].s;
+  const frag = head.filter((x) => x.s - start < 8).map((x) => ({ off: x.s - start, d: x.d }));
+  const place = (at: number, span: number) => {
+    for (const f of frag) if (f.off < span && at + f.off < 64) out[at + f.off] = f.d;
+  };
+  place(0 + start, 16);
+  place(16 + start, 8);
+  place(24 + start, 8);
+  for (let s = 32; s < 48; s += 4) place(s, 4);
+  for (let s = 48; s < 60; s += 2) out[s] = frag[0].d;
+  return out;
+}
+
+/**
+ * Velocity per step that follows the line: louder toward the high point,
+ * accented on the beat, softer at phrase ends. Null where there's no note.
+ */
+export function phraseVelocities(p: Phrase): (number | null)[] {
+  const idx = p.flatMap((d, s) => (d === null ? [] : [s]));
+  if (!idx.length) return p.map(() => null);
+  const ds = idx.map((s) => p[s] as number);
+  const lo = Math.min(...ds), hi = Math.max(...ds);
+  const out: (number | null)[] = p.map(() => null);
+  idx.forEach((s, j) => {
+    const d = p[s] as number;
+    let v = 0.78 + 0.16 * (hi > lo ? (d - lo) / (hi - lo) : 0.5);
+    if (s % 4 === 0) v += 0.05;
+    const next = idx[j + 1];
+    if (next === undefined || (next >= 32 && s < 32) || next - s >= 8) v -= 0.1; // end of a phrase half, or before a rest
+    if (j > 0 && s - idx[j - 1] >= 8) v += 0.03; // re-entry after a rest
+    out[s] = Math.max(0.55, Math.min(1, v));
+  });
+  return out;
 }
 
 /** Chord context of four bars, simulating the sequencer: a chord lasts `cb` bars, starting at `idx` with `left` bars to go. */
-export function chordWindow(prog: number[], idx: number, left: number, cb: number): number[] {
+export function chordWindow<T>(prog: T[], idx: number, left: number, cb: number): T[] {
   const out = [prog[idx]];
   for (let i = 1; i < 4; i++) {
     if (left <= 0) {
@@ -785,15 +958,15 @@ export function chordWindow(prog: number[], idx: number, left: number, cb: numbe
 }
 
 /** The distinct four-bar chord windows a progression produces from a section start. */
-export function progressionWindows(prog: number[], cb: number, max = 4): number[][] {
+export function progressionWindows<T>(prog: T[], cb: number, max = 4): T[][] {
   const cycle = prog.length * cb;
   const seen = new Set<string>();
-  const out: number[][] = [];
+  const out: T[][] = [];
   for (let start = 0; start < cycle && out.length < max; start += 4) {
     const idx = Math.floor(start / cb) % prog.length;
     const left = cb - (start % cb) - 1;
     const w = chordWindow(prog, idx, left, cb);
-    const key = w.join(',');
+    const key = w.map((c) => (typeof c === 'number' ? String(c) : chordKey(c as Chord))).join(',');
     if (!seen.has(key)) {
       seen.add(key);
       out.push(w);

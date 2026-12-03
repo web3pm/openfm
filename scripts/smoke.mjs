@@ -18,8 +18,9 @@ const server = createServer(async (req, res) => {
   const p = join(dist, decodeURIComponent(new URL(req.url, 'http://x').pathname));
   try {
     const file = p.endsWith('/') ? join(p, 'index.html') : p;
+    const body = await readFile(file);
     res.writeHead(200, { 'content-type': types[extname(file)] ?? 'application/octet-stream' });
-    res.end(await readFile(file));
+    res.end(body);
   } catch { res.writeHead(404); res.end(); }
 }).listen(0);
 const url = `http://localhost:${server.address().port}/`;
@@ -79,7 +80,47 @@ const results = await page.evaluate(async () => {
     const target = r.neural.rate ?? { delta: 2, theta: 6, alpha: 10, beta: 16, gamma: 40 }[r.neural.band];
     const rate = target < beat ? beat / Math.max(1, Math.round(beat / target)) : beat * Math.max(1, Math.round(target / beat));
     const withAM = envPower(buf, rate), without = envPower(plain, rate);
-    out.push({ mood, genre: r.genre, title: r.title, tempo: r.tempo, rate: +rate.toFixed(2), rmsDb: +(20 * Math.log10(rms)).toFixed(1), peak: +peak.toFixed(3), nan, renderMs: Math.round(ms), modRatio: +(withAM / Math.max(without, 1e-9)).toFixed(1) });
+    // Spectral tilt: average power spectrum (4096-point FFT frames), slope of dB vs. octave from 100 Hz to 8 kHz.
+    const tilt = (() => {
+      const N = 4096;
+      const fft = (re, im) => {
+        for (let i = 1, j = 0; i < N; i++) {
+          let bit = N >> 1;
+          for (; j & bit; bit >>= 1) j ^= bit;
+          j ^= bit;
+          if (i < j) { [re[i], re[j]] = [re[j], re[i]]; [im[i], im[j]] = [im[j], im[i]]; }
+        }
+        for (let len = 2; len <= N; len <<= 1) {
+          const ang = (-2 * Math.PI) / len;
+          for (let i = 0; i < N; i += len) for (let k = 0; k < len / 2; k++) {
+            const wr = Math.cos(ang * k), wi = Math.sin(ang * k);
+            const ur = re[i + k], ui = im[i + k];
+            const vr = re[i + k + len / 2] * wr - im[i + k + len / 2] * wi, vi = re[i + k + len / 2] * wi + im[i + k + len / 2] * wr;
+            re[i + k] = ur + vr; im[i + k] = ui + vi; re[i + k + len / 2] = ur - vr; im[i + k + len / 2] = ui - vi;
+          }
+        }
+      };
+      const power = new Float64Array(N / 2);
+      let frames = 0;
+      for (let off = start; off + N < L.length; off += N * 4) {
+        const re = new Float64Array(N), im = new Float64Array(N);
+        for (let i = 0; i < N; i++) re[i] = ((L[off + i] + R[off + i]) / 2) * (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / N));
+        fft(re, im);
+        for (let k = 0; k < N / 2; k++) power[k] += re[k] * re[k] + im[k] * im[k];
+        frames++;
+      }
+      // Sum power into third-octave bands, then fit dB per octave.
+      const pts = [];
+      for (let f = 100; f <= 8000; f *= Math.pow(2, 1 / 3)) {
+        const lo = Math.floor((f / Math.pow(2, 1 / 6) / sr) * N), hi = Math.ceil((f * Math.pow(2, 1 / 6) / sr) * N);
+        let e = 0;
+        for (let k = lo; k < hi && k < N / 2; k++) e += power[k];
+        if (e > 0 && frames) pts.push([Math.log2(f), 10 * Math.log10(e / frames)]);
+      }
+      const mx = pts.reduce((a, p) => a + p[0], 0) / pts.length, my = pts.reduce((a, p) => a + p[1], 0) / pts.length;
+      return pts.reduce((a, p) => a + (p[0] - mx) * (p[1] - my), 0) / pts.reduce((a, p) => a + (p[0] - mx) ** 2, 0);
+    })();
+    out.push({ mood, genre: r.genre, title: r.title, tempo: r.tempo, rate: +rate.toFixed(2), rmsDb: +(20 * Math.log10(rms)).toFixed(1), peak: +peak.toFixed(3), nan, renderMs: Math.round(ms), modRatio: +(withAM / Math.max(without, 1e-9)).toFixed(1), tiltDbOct: +tilt.toFixed(1) });
   }
   return out;
 });
@@ -89,6 +130,9 @@ for (const r of results) {
   check(r.peak <= 1.0, `${r.mood}: no clipping (peak ${r.peak})`);
   check(r.rmsDb > -26 && r.rmsDb < -12, `${r.mood}: sensible loudness (${r.rmsDb} dBFS RMS)`);
   check(r.modRatio > 2, `${r.mood}: neural modulation present at ${r.rate} Hz (×${r.modRatio} vs. off)`);
+  // Energy per third-octave band: pink noise measures 0 dB/oct here; balanced music falls off gently with frequency.
+  // Too steep = muddy and dull, near 0 or rising = harsh.
+  check(r.tiltDbOct < -1 && r.tiltDbOct > -10, `${r.mood}: spectral tilt ${r.tiltDbOct} dB/oct (balanced: between -1 and -10)`);
 }
 
 console.log('\n== UI flow ==');

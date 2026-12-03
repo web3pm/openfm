@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { Melody, chordWindow, progressionWindows, type MelodyMode } from '../src/audio/melody';
+import { Melody, chordWindow, informationContent, phraseVelocities, progressionWindows, type MelodyMode } from '../src/audio/melody';
+import { makeChord } from '../src/audio/theory';
 import { Rng } from '../src/audio/rng';
 import { SCALE_NAMES, type ScaleName } from '../src/audio/theory';
 import { GENRES, type Genre } from '../src/recipe/schema';
 
-const make = (seed: number, o: Partial<{ scale: ScaleName; genre: Genre; mode: MelodyMode; adventure: number; prog: number[]; cb: number }> = {}) => {
+const make = (seed: number, o: Partial<{ scale: ScaleName; genre: Genre; mode: MelodyMode; adventure: number; prog: number[]; cb: number; salience: number }> = {}) => {
   const prog = o.prog ?? [1, 6, 3, 7];
   const cb = o.cb ?? 1;
   return new Melody(new Rng(seed), {
@@ -15,6 +16,7 @@ const make = (seed: number, o: Partial<{ scale: ScaleName; genre: Genre; mode: M
     adventure: o.adventure ?? 0.25,
     sevenths: (o.genre ?? 'house') === 'house',
     contexts: progressionWindows(prog, cb),
+    salience: o.salience,
   });
 };
 
@@ -104,9 +106,14 @@ describe('melody', () => {
     expect(repeated).toBe(30);
   });
 
-  it('follows the chords: the same hook adapts to a new chord window', () => {
+  it('follows the chords: most hooks adapt to a new chord window (some riffs are held over it on purpose)', () => {
+    let adapted = 0;
+    for (let seed = 1; seed <= 40; seed++) {
+      const m = make(seed);
+      if (JSON.stringify(m.phrase(0, [1, 1, 1, 1])) !== JSON.stringify(m.phrase(0, [4, 4, 4, 4]))) adapted++;
+    }
+    expect(adapted).toBeGreaterThan(40 * 0.6);
     const m = make(5);
-    expect(m.phrase(0, [1, 1, 1, 1])).not.toEqual(m.phrase(0, [4, 4, 4, 4]));
     expect(m.phrase(0, [1, 1, 1, 1])).toBe(m.phrase(0, [1, 1, 1, 1])); // cached
   });
 
@@ -146,4 +153,58 @@ describe('melody', () => {
     expect(progressionWindows([1, 6, 3, 7], 2)).toEqual([[1, 1, 6, 6], [3, 3, 7, 7]]);
     expect(progressionWindows([1, 4], 4)).toEqual([[1, 1, 1, 1], [4, 4, 4, 4]]);
   });
+
+  it('salience: focus melodies use fewer pitches and calmer characters than energize melodies', () => {
+    let lowDistinct = 0, highDistinct = 0, lowCalm = 0, highCalm = 0;
+    const N = 40;
+    for (let seed = 1; seed <= N; seed++) {
+      const lo = make(seed, { salience: 0.2 }), hi = make(seed, { salience: 0.85 });
+      const distinct = (m: Melody) => new Set(m.phrase(1, [1, 6, 3, 7]).filter((x) => x !== null)).size;
+      lowDistinct += distinct(lo);
+      highDistinct += distinct(hi);
+      if (['pulse', 'pedal', 'long'].includes(lo.character)) lowCalm++;
+      if (['pulse', 'pedal', 'long'].includes(hi.character)) highCalm++;
+    }
+    expect(lowDistinct).toBeLessThan(highDistinct);
+    expect(lowCalm).toBeGreaterThan(highCalm);
+  });
+
+  it('scores borrowed chords by their real pitches', () => {
+    const m = make(3, { scale: 'major', genre: 'electronic' });
+    const bVI = makeChord(8, [0, 4, 7], 6, '♭VI');
+    const p = m.phrase(1, [1, 4, bVI, 1]);
+    // On the borrowed chord's strong beats, the line avoids the clash between the key's 3rd (E) and the chord's ♭3 (E♭ in C).
+    const strong = p.slice(32, 48).filter((x, i) => x !== null && i % 4 === 0) as number[];
+    expect(strong.filter((d) => d % 7 === 2).length).toBeLessThanOrEqual(strong.length / 2);
+  });
+
+  it('develops the hook: tease keeps the call, sparse keeps the structural notes, fragment accelerates', () => {
+    const m = make(11);
+    const full = m.phrase(0, [1, 6, 3, 7]);
+    const tease = m.phrase(0, [1, 6, 3, 7], 'tease');
+    expect(tease.slice(0, 32)).toEqual(full.slice(0, 32));
+    expect(tease.slice(32).every((x) => x === null)).toBe(true);
+    const sparse = m.phrase(0, [1, 6, 3, 7], 'sparse');
+    const count = (p: (number | null)[], a = 0, b = 64) => p.slice(a, b).filter((x) => x !== null).length;
+    expect(count(sparse)).toBeLessThanOrEqual(count(full));
+    sparse.forEach((x, i) => { if (x !== null) expect(x).toBe(full[i]); });
+    const frag = m.phrase(0, [1, 6, 3, 7], 'fragment');
+    expect(count(frag, 32, 48)).toBeGreaterThan(count(frag, 0, 16));
+  });
+
+  it('velocity follows the contour: the high point is loudest, phrase ends soften', () => {
+    const p: (number | null)[] = new Array(64).fill(null);
+    [[0, 0], [4, 2], [8, 4], [12, 7], [16, 4], [20, 2], [28, 0]].forEach(([s, d]) => (p[s] = d));
+    const v = phraseVelocities(p);
+    expect(v[12]!).toBeGreaterThan(v[0]!);
+    expect(v[28]!).toBeLessThan(v[12]!);
+    expect(v[1]).toBeNull();
+  });
+
+  it('expectation model: repetition and small steps are more predictable than leaps', () => {
+    const rep = [60, 62, 64, 62, 60, 62, 64, 62, 60, 62, 64, 62];
+    const leapy = [60, 69, 61, 71, 58, 66, 74, 63, 70, 59, 68, 77];
+    expect(informationContent(rep)).toBeLessThan(informationContent(leapy));
+  });
 });
+

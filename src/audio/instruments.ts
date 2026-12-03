@@ -1,5 +1,5 @@
 import type { ArpTimbre, LeadTimbre, PadTimbre, Texture } from '../recipe/schema';
-import type { Rng } from './rng';
+import { Rng } from './rng';
 
 /**
  * Synth voices built from raw Web Audio nodes. Every voice is created for one
@@ -17,11 +17,12 @@ export function makeNoiseBuffers(ctx: BaseAudioContext, seconds = 4): SharedBuff
   const len = Math.floor(ctx.sampleRate * seconds);
   const mk = () => ctx.createBuffer(2, len, ctx.sampleRate);
   const white = mk(), pink = mk(), brown = mk();
+  const rng = new Rng(0x5eed); // fixed: the same noise every time, so renders are reproducible
   for (let ch = 0; ch < 2; ch++) {
     const w = white.getChannelData(ch), p = pink.getChannelData(ch), b = brown.getChannelData(ch);
     let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0, last = 0;
     for (let i = 0; i < len; i++) {
-      const x = Math.random() * 2 - 1;
+      const x = rng.next() * 2 - 1;
       w[i] = x;
       // Paul Kellet's pink noise filter
       b0 = 0.99886 * b0 + x * 0.0555179; b1 = 0.99332 * b1 + x * 0.0750759; b2 = 0.969 * b2 + x * 0.153852;
@@ -45,18 +46,24 @@ export function makeNoiseBuffers(ctx: BaseAudioContext, seconds = 4): SharedBuff
 export function makeImpulse(ctx: BaseAudioContext, seconds: number, decay = 2.5): AudioBuffer {
   const len = Math.floor(ctx.sampleRate * seconds);
   const buf = ctx.createBuffer(2, len, ctx.sampleRate);
+  const rng = new Rng(0x1e7b);
   for (let ch = 0; ch < 2; ch++) {
     const d = buf.getChannelData(ch);
     let lp = 0;
     for (let i = 0; i < len; i++) {
       const tt = i / len;
       const coef = 0.25 + 0.7 * tt; // more lowpass as tail decays
-      lp = lp * coef + (Math.random() * 2 - 1) * (1 - coef);
+      lp = lp * coef + (rng.next() * 2 - 1) * (1 - coef);
       const pre = i < ctx.sampleRate * 0.012 ? i / (ctx.sampleRate * 0.012) : 1;
       d[i] = lp * Math.pow(1 - tt, decay) * pre * 1.6;
     }
   }
   return buf;
+}
+
+/** A deterministic start offset into a shared noise buffer (so a recipe always renders identically). */
+function noiseOffset(t: number, max: number): number {
+  return ((t * 7.31) % 1) * max;
 }
 
 function cleanup(src: AudioScheduledSourceNode, ...nodes: AudioNode[]) {
@@ -296,7 +303,7 @@ export function leadNote(
   o.connect(g).connect(dest);
   env(g, t, 0.09, 0.12 * vel, Math.max(0.1, dur - 0.1), 0.35);
   const end = t + dur + 0.8;
-  o.start(t); vib.start(t); breath.start(t, Math.random() * 2);
+  o.start(t); vib.start(t); breath.start(t, noiseOffset(t, 2));
   o.stop(end); vib.stop(end); breath.stop(end);
   cleanup(o, g);
   cleanup(vib, vibG);
@@ -447,7 +454,7 @@ export function startTexture(
     const s = ctx.createBufferSource();
     s.buffer = buf;
     s.loop = true;
-    s.start(t, Math.random() * 2);
+    s.start(t, noiseOffset(t, 2));
     srcs.push(s);
     return s;
   };
@@ -573,7 +580,7 @@ export function riser(ctx: BaseAudioContext, dest: AudioNode, t: number, dur: nu
   g.gain.exponentialRampToValueAtTime(peak, t + dur * 0.97);
   g.gain.linearRampToValueAtTime(0, t + dur);
   s.connect(f).connect(g).connect(dest);
-  s.start(t, Math.random() * 2);
+  s.start(t, noiseOffset(t, 2));
   s.stop(t + dur + 0.02);
   cleanup(s, f, g);
 }
@@ -589,7 +596,7 @@ export function impact(ctx: BaseAudioContext, dest: AudioNode, t: number, buffer
   g.gain.setValueAtTime(0.09 * vel, t);
   g.gain.exponentialRampToValueAtTime(0.0005, t + 2.2);
   s.connect(f).connect(g).connect(dest);
-  s.start(t, Math.random() * 1.5);
+  s.start(t, noiseOffset(t, 1.5));
   s.stop(t + 2.3);
   cleanup(s, f, g);
   const o = ctx.createOscillator();
