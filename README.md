@@ -109,7 +109,8 @@ prompts/            The track-recipe prompt (single source of truth)
   - one clear high point and a comfortable range
 
   One candidate is then picked by weighted chance, so the best usually wins and `adventure` lets a quirkier one through now and then. The hook is re-fitted to each four bars of chords as they come.
-  - **`hook` mode** (house, electronic, lo-fi) builds riffs from a curated, genre-specific library of rhythm cells, with plans such as call and answer, say it twice, two-bar riff and ostinato.
+  - Each track first draws a **character** by weighted chance: a singing line, a pedal riff, an arpeggio, a rhythmic pulse, wide leaps or long notes. Candidates compete only within it, and each character has its own interval moves and its own idea of a good shape, so tracks don't converge on one kind of tune.
+  - **`hook` mode** (house, electronic, lo-fi) builds riffs from a curated, genre-specific library of rhythm cells. The cells are varied the way producers vary them (displaced by a 16th, a note added or dropped, two cells spliced), and arranged with plans such as call and answer, say it twice, two-bar riff, ostinato, sequence and varied restatement.
   - **`walk` mode** (ambient, cinematic, calm moods) keeps freer per-step rhythms but uses the same chord-aware scoring.
 
   Composing takes a few milliseconds.

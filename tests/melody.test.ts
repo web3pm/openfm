@@ -110,6 +110,23 @@ describe('melody', () => {
     expect(m.phrase(0, [1, 1, 1, 1])).toBe(m.phrase(0, [1, 1, 1, 1])); // cached
   });
 
+  it('varies across tracks: characters, rhythms and plans all spread out', () => {
+    const chars = new Map<string, number>(), cells = new Map<string, number>(), plans = new Set<string>();
+    const N = 80;
+    for (let seed = 1; seed <= N; seed++) {
+      const m = make(seed * 13);
+      chars.set(m.character, (chars.get(m.character) ?? 0) + 1);
+      const c = m.hook.cellA.map((b) => (b ? 'x' : '.')).join('');
+      cells.set(c, (cells.get(c) ?? 0) + 1);
+      plans.add(m.hook.plan);
+    }
+    expect(chars.size).toBeGreaterThanOrEqual(5);
+    expect(Math.max(...chars.values())).toBeLessThan(N * 0.4);
+    expect(cells.size).toBeGreaterThan(30);
+    expect(Math.max(...cells.values())).toBeLessThan(N * 0.12);
+    expect(plans.size).toBeGreaterThanOrEqual(5);
+  });
+
   it('composes quickly', () => {
     const t0 = performance.now();
     // Worst case in a real track: 16 chord windows (main/alt progression × normal/slow harmony).

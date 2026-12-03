@@ -15,6 +15,12 @@
  * `adventure` (0–1) raises the tension target and how often a less
  * conventional candidate wins.
  *
+ * Each track first draws a melody *character* by weighted chance (a singing
+ * line, a pedal riff, an arpeggio, a rhythmic pulse, wide leaps, or long
+ * notes). Candidates only compete within that character, and each character
+ * has its own interval generator and its own idea of a good shape, so tracks
+ * don't all converge on the same kind of tune.
+ *
  * Two modes:
  *  - `hook`: rhythm cells come from a curated, genre-specific library and the
  *    plans favour repetition (riffs, ostinatos, call and answer). For house,
@@ -82,32 +88,78 @@ const CELLS: Record<Genre, string[]> = {
   cinematic: ['x.......x.......', 'x.....x...x.....', 'x...x...x.......', 'x.......x...x...', 'x...........x...', '..x.....x.......'],
 };
 
-type PlanName = 'statement' | 'twice' | 'riff' | 'ostinato';
-const PLAN_WEIGHTS: Record<Genre, Record<PlanName, number>> = {
-  house: { statement: 0.2, twice: 0.15, riff: 0.35, ostinato: 0.3 },
-  electronic: { statement: 0.25, twice: 0.25, riff: 0.3, ostinato: 0.2 },
-  lofi: { statement: 0.45, twice: 0.3, riff: 0.2, ostinato: 0.05 },
-  ambient: { statement: 0.5, twice: 0.3, riff: 0.2, ostinato: 0 },
-  cinematic: { statement: 0.5, twice: 0.3, riff: 0.2, ostinato: 0 },
-};
+const CELL_LIB: Record<Genre, boolean[][]> = Object.fromEntries(
+  Object.entries(CELLS).map(([g, cs]) => [g, cs.map((c) => [...c].map((ch) => ch === 'x'))]),
+) as Record<Genre, boolean[][]>;
 
-/** What a bar plays: the motif, a response, or a cadence; `lift` raises motif anchors in phrase B. */
-type BarKind = 'm' | 'r' | 'cad' | 'mEnd' | 'rEnd';
+type PlanName = 'statement' | 'twice' | 'riff' | 'ostinato' | 'sequence' | 'varied';
+const PLAN_WEIGHTS: Record<Genre, Record<PlanName, number>> = {
+  house: { statement: 0.15, twice: 0.12, riff: 0.28, ostinato: 0.2, sequence: 0.1, varied: 0.15 },
+  electronic: { statement: 0.18, twice: 0.17, riff: 0.22, ostinato: 0.13, sequence: 0.15, varied: 0.15 },
+  lofi: { statement: 0.3, twice: 0.2, riff: 0.12, ostinato: 0.03, sequence: 0.15, varied: 0.2 },
+  ambient: { statement: 0.35, twice: 0.2, riff: 0.1, ostinato: 0, sequence: 0.15, varied: 0.2 },
+  cinematic: { statement: 0.3, twice: 0.2, riff: 0.1, ostinato: 0, sequence: 0.2, varied: 0.2 },
+};
+const WALK_PLANS: Partial<Record<PlanName, number>> = { statement: 0.6, sequence: 0.2, varied: 0.2 };
+
+/** What a bar plays: the motif, its varied restatement, a response, or a cadence. */
+type BarKind = 'm' | 'mv' | 'r' | 'cad' | 'mEnd' | 'rEnd';
 const PLANS: Record<PlanName, BarKind[]> = {
   statement: ['m', 'r', 'm', 'cad'], // call, answer, call, resolve
   twice: ['m', 'm', 'r', 'cad'], // say it twice, then extend and resolve
   riff: ['m', 'r', 'm', 'rEnd'], // a two-bar riff; the last note settles
   ostinato: ['m', 'm', 'm', 'mEnd'], // one-bar riff over moving chords
+  sequence: ['m', 'm', 'm', 'cad'], // the motif stepping down (or up) each bar
+  varied: ['m', 'r', 'mv', 'cad'], // call, answer, the call with a new ending, resolve
+};
+/** Per-bar transposition, in multiples of the hook's sequence step. */
+const SEQ: Partial<Record<PlanName, number[]>> = { sequence: [0, 1, 2, 0] };
+
+/** The melody's character: how it moves. Chosen per track, before candidates compete. */
+export type Character = 'line' | 'pedal' | 'arpeggio' | 'pulse' | 'wide' | 'long';
+const CHARACTER_WEIGHTS: Record<Genre, Partial<Record<Character, number>>> = {
+  house: { line: 0.24, pedal: 0.24, arpeggio: 0.18, pulse: 0.14, wide: 0.1, long: 0.1 },
+  electronic: { line: 0.2, pedal: 0.2, arpeggio: 0.28, pulse: 0.14, wide: 0.12, long: 0.06 },
+  lofi: { line: 0.38, pedal: 0.12, arpeggio: 0.2, wide: 0.1, long: 0.2 },
+  ambient: { line: 0.45, wide: 0.2, long: 0.35 },
+  cinematic: { line: 0.4, arpeggio: 0.1, wide: 0.2, long: 0.3 },
+};
+/** Riff-like characters need a groove under them; walk mode skips them. */
+const WALK_CHARACTERS: Character[] = ['line', 'arpeggio', 'wide', 'long'];
+
+/** What a good shape looks like for each character (used by the scorer). */
+interface Profile {
+  steps: number; // ideal share of stepwise moves
+  repeatMax: number; // repeated notes tolerated before a penalty
+  span: [number, number]; // comfortable range in semitones
+  leap: number; // penalty per unrecovered leap
+  distinct: number; // pitches needed to sound like a tune
+  onsets: number; // shift of the rhythm-density target
+  anchor: number; // starting register, as a share of the range
+  extra: number; // range beyond the usual octave-and-a-third, in scale steps
+}
+const PROFILES: Record<Character, Profile> = {
+  line: { steps: 0.55, repeatMax: 0.4, span: [5, 15], leap: 0.35, distinct: 4, onsets: 0, anchor: 0.4, extra: 0 },
+  pedal: { steps: 0.15, repeatMax: 0.3, span: [4, 14], leap: 0.05, distinct: 3, onsets: 1, anchor: 0.3, extra: 1 },
+  arpeggio: { steps: 0.15, repeatMax: 0.25, span: [7, 17], leap: 0.1, distinct: 4, onsets: 0.5, anchor: 0.3, extra: 2 },
+  pulse: { steps: 0.25, repeatMax: 0.8, span: [2, 9], leap: 0.35, distinct: 2, onsets: 1.5, anchor: 0.45, extra: 0 },
+  wide: { steps: 0.35, repeatMax: 0.35, span: [9, 20], leap: 0.08, distinct: 4, onsets: -0.5, anchor: 0.2, extra: 2 },
+  long: { steps: 0.55, repeatMax: 0.3, span: [4, 12], leap: 0.35, distinct: 3, onsets: -3, anchor: 0.4, extra: 0 },
 };
 
 /** A candidate melody, independent of the chords under it. */
 export interface Hook {
   seed: number;
+  character: Character;
   plan: PlanName;
   cellA: boolean[];
   cellB: boolean[];
   cellCad: boolean[];
   motif: number[];
+  /** The motif with a new ending, for the `varied` plan. */
+  motifVar: number[];
+  /** Transposition per bar in the `sequence` plan, in scale steps. */
+  seqStep: number;
   response: number[];
   response2: number[];
   cadA: number[]; // relative to the final note (last entry 0)
@@ -121,7 +173,6 @@ export interface Hook {
 
 // ---------------------------------------------------------------------------
 
-const toCell = (s: string) => [...s].map((c) => c === 'x');
 const onsets = (cell: boolean[]) => cell.reduce((n, on) => n + (on ? 1 : 0), 0);
 
 function pickW<T>(rng: Rng, items: readonly T[], weights: readonly number[]): T {
@@ -195,6 +246,82 @@ function intervals(rng: Rng, count: number, mode: MelodyMode, genre: Genre, a: n
   return out;
 }
 
+/**
+ * Interval pattern for a character. `line` and `long` use the stepwise
+ * generator above; the others have their own idioms. `n` is the number of
+ * melodic scale notes per octave.
+ */
+function shapedIntervals(rng: Rng, count: number, ch: Character, mode: MelodyMode, genre: Genre, a: number, n: number, approachLast = false): number[] {
+  if (ch === 'line' || ch === 'long' || count < 2) return intervals(rng, count, mode, genre, a, approachLast);
+  const out = [0];
+  if (ch === 'pedal') {
+    // Alternate a fixed pedal note with a moving line above (or below) it.
+    const sign = rng.chance(0.35) ? -1 : 1;
+    const lineFirst = rng.chance(0.3);
+    let line = pickW(rng, [2, 3, 4], [0.4, 0.35, 0.25]);
+    const raw: number[] = [];
+    for (let i = 0; i < count; i++) {
+      if (lineFirst ? i % 2 === 0 : i % 2 === 1) {
+        raw.push(sign * line);
+        line = Math.max(1, Math.min(6, line + pickW(rng, [-1, 1, 0, 2, -2], [0.35, 0.35, 0.1, 0.1, 0.1])));
+      } else raw.push(0);
+    }
+    return raw.map((x) => x - raw[0]);
+  }
+  let dir = rng.chance(0.6) ? 1 : -1;
+  for (let i = 1; i < count; i++) {
+    const cur = out[i - 1];
+    let move: number;
+    if (ch === 'arpeggio') {
+      // Through the chord in thirds, turning now and then.
+      if (rng.chance(0.3)) dir = -dir;
+      if (cur > 6) dir = -1;
+      if (cur < -4) dir = 1;
+      move = dir * pickW(rng, [2, 1, 4, 3], [0.6, 0.15, 0.15, 0.1]);
+    } else if (ch === 'pulse') {
+      // Mostly the same note; neighbour flicks that snap back.
+      const x = rng.next();
+      move = cur !== 0 && rng.chance(0.6) ? -cur : x < 0.62 ? 0 : x < 0.85 ? (rng.chance(0.5) ? 1 : -1) : x < 0.95 ? (rng.chance(0.5) ? 2 : -2) : 4;
+    } else {
+      // Wide: octave and fifth leaps, filled in by steps back the other way.
+      const prev = i > 1 ? out[i - 1] - out[i - 2] : 0;
+      if (Math.abs(prev) >= 4 && rng.chance(0.7)) move = -Math.sign(prev) * pickW(rng, [1, 2], [0.7, 0.3]);
+      else {
+        const m = pickW(rng, [1, 2, 4, n], [0.3, 0.2, 0.25, 0.25 + 0.1 * a]);
+        move = (cur > 3 ? -1 : cur < -3 ? 1 : rng.chance(0.5) ? 1 : -1) * m;
+      }
+    }
+    if (approachLast && i === count - 1 && Math.abs(move) > 2) move = Math.sign(move) || 1;
+    out.push(cur + move);
+  }
+  return out;
+}
+
+/**
+ * Vary a library rhythm the way producers do: displace it by a 16th or an
+ * 8th, add or drop a note, or splice it with another cell. Keeps the idiom,
+ * multiplies the vocabulary.
+ */
+function mutateCell(rng: Rng, cell: boolean[], lib: boolean[][]): boolean[] {
+  const r = rng.next();
+  if (r < 0.35) return cell;
+  let c = [...cell];
+  if (r < 0.55) {
+    const k = pickW(rng, [1, -1, 2, -2, 4], [0.2, 0.2, 0.25, 0.2, 0.15]);
+    c = c.map((_, i) => cell[(i - k + 16) % 16]);
+  } else if (r < 0.7) {
+    const free = c.flatMap((on, i) => (!on && !c[(i + 15) % 16] && !c[(i + 1) % 16] ? [i] : []));
+    if (free.length) c[pickW(rng, free, free.map((i) => (i % 2 === 0 ? 2 : 1)))] = true;
+  } else if (r < 0.85) {
+    const on = c.flatMap((x, i) => (x && i !== c.indexOf(true) ? [i] : []));
+    if (on.length > 1) c[rng.pick(on)] = false;
+  } else {
+    const other = rng.pick(lib);
+    c = c.map((x, i) => (i < 8 ? x : other[i]));
+  }
+  return onsets(c) >= 2 ? c : cell;
+}
+
 /** Metric weight at or above which a note is heard as structural. */
 const STRONG = 0.7;
 /** Chord credit at or above which a note sounds settled (chord tones; 7ths in house). */
@@ -217,11 +344,15 @@ function info(cell: boolean[], genre: Genre) {
 
 export class Melody {
   readonly hook: Hook;
+  readonly character: Character;
   readonly score: number;
   private readonly o: MelodyOptions;
   private readonly allowed: number[];
   private readonly n: number;
   private readonly maxIdx: number;
+  private readonly profile: Profile;
+  /** Per-track shift of the rhythm density target, so tracks don't all pick the same cells. */
+  private readonly onsetJitter: number;
   private readonly semis: readonly number[];
   private readonly cache = new Map<string, Phrase>();
 
@@ -229,10 +360,21 @@ export class Melody {
     this.o = opts;
     this.allowed = melodicDegrees(opts.scale);
     this.n = this.allowed.length;
-    this.maxIdx = this.n + 3;
     this.semis = SCALES[opts.scale];
     const contexts = opts.contexts.length ? opts.contexts : [[1, 1, 1, 1]];
     const count = opts.candidates ?? (opts.mode === 'hook' ? 160 : 120);
+
+    // Character first, by weighted chance: candidates then compete within it.
+    const pre = rng.fork(11);
+    const weights = CHARACTER_WEIGHTS[opts.genre];
+    const chars = (Object.keys(weights) as Character[]).filter((c) => opts.mode === 'hook' || WALK_CHARACTERS.includes(c));
+    this.character = pickW(pre, chars, chars.map((c) => weights[c] ?? 0));
+    this.profile = PROFILES[this.character];
+    // Wider characters get more room, but never past an octave and a sixth above the tonic.
+    let maxIdx = this.n + 3 + this.profile.extra;
+    while (maxIdx > this.n + 3 && this.deg(maxIdx) > 12) maxIdx--;
+    this.maxIdx = maxIdx;
+    this.onsetJitter = pre.range(-1.5, 1.5);
 
     // Two stages keep this fast: rate every candidate on one chord window, then
     // re-rate the most promising ones on all the windows the track plays.
@@ -295,16 +437,31 @@ export class Melody {
 
   private candidate(rng: Rng): Hook {
     const { genre, mode, density: d, adventure: a } = this.o;
+    const ch = this.character, prof = this.profile;
     let cellA: boolean[], cellB: boolean[];
     if (mode === 'hook') {
-      const cells = CELLS[genre].map(toCell);
-      const target = 2.5 + d * 4.5;
-      const w = cells.map((c) => Math.exp(-Math.abs(onsets(c) - target) / 1.5));
-      cellA = pickW(rng, cells, w);
-      cellB = rng.chance(0.3) ? cellA : pickW(rng, cells, w);
+      const lib = CELL_LIB[genre];
+      const target = 2.5 + d * 4.5 + prof.onsets + this.onsetJitter;
+      const w = lib.map((c) => Math.exp(-Math.abs(onsets(c) - target) / 2));
+      cellA = mutateCell(rng, pickW(rng, lib, w), lib);
+      cellB = rng.chance(0.3) ? cellA : mutateCell(rng, pickW(rng, lib, w), lib);
     } else {
-      cellA = walkCell(rng, genre, d);
-      cellB = walkCell(rng, genre, d);
+      const dd = ch === 'long' ? d * 0.4 : d;
+      cellA = walkCell(rng, genre, dd);
+      cellB = walkCell(rng, genre, dd);
+    }
+    if (ch === 'long') {
+      // Few, held notes.
+      const thin = (c: boolean[]) => {
+        const out = [...c];
+        while (onsets(out) > 3) {
+          const on = out.flatMap((x, i) => (x && i !== out.indexOf(true) ? [i] : []));
+          out[rng.pick(on)] = false;
+        }
+        return out;
+      };
+      cellA = thin(cellA);
+      cellB = thin(cellB);
     }
     // Cadence rhythm: the first half of the answer, then a held note.
     const cellCad = cellB.map((on, i) => on && i <= 8);
@@ -312,10 +469,14 @@ export class Melody {
       cellCad[0] = true;
       cellCad[8] = true;
     }
-    const plan: PlanName = mode === 'hook'
-      ? pickW(rng, Object.keys(PLAN_WEIGHTS[genre]) as PlanName[], Object.values(PLAN_WEIGHTS[genre]))
-      : 'statement';
-    const motif = intervals(rng, onsets(cellA), mode, genre, a);
+    const planW = mode === 'hook' ? PLAN_WEIGHTS[genre] : WALK_PLANS;
+    const plan: PlanName = pickW(rng, Object.keys(planW) as PlanName[], Object.values(planW) as number[]);
+    const n = this.n;
+    const motif = shapedIntervals(rng, onsets(cellA), ch, mode, genre, a, n);
+    // Varied restatement: keep the first half of the motif, write a new tail from there.
+    const cut = Math.max(1, Math.ceil(motif.length / 2));
+    const tail = shapedIntervals(rng, motif.length - cut + 1, ch, mode, genre, a, n).map((x) => x + motif[cut - 1]);
+    const motifVar = [...motif.slice(0, cut), ...tail.slice(1)];
     const ncad = onsets(cellCad);
     const rel = (xs: number[]) => xs.map((x) => x - xs[xs.length - 1]);
     return {
@@ -324,12 +485,16 @@ export class Melody {
       cellA,
       cellB,
       cellCad,
+      character: ch,
       motif,
-      response: intervals(rng, onsets(cellB), mode, genre, a),
-      response2: intervals(rng, onsets(cellB), mode, genre, a),
+      motifVar,
+      seqStep: pickW(rng, [-1, 1, -2], [0.55, 0.3, 0.15]),
+      response: shapedIntervals(rng, onsets(cellB), ch, mode, genre, a, n),
+      response2: shapedIntervals(rng, onsets(cellB), ch, mode, genre, a, n),
+      // Cadences approach their final note by step, whatever the character.
       cadA: rel(intervals(rng, ncad, mode, genre, a, true)),
       cadB: rel(intervals(rng, ncad, mode, genre, a, true)),
-      anchor: Math.round(this.maxIdx * 0.4) + rng.int(-2, 2),
+      anchor: Math.round(this.maxIdx * prof.anchor) + rng.int(-2, 2),
       respOffset: motif[motif.length - 1] + pickW(rng, [-1, 1, -2, 2, 0], [0.3, 0.3, 0.15, 0.15, 0.1]),
       lift: pickW(rng, [2, 1, 3], [0.6, 0.25, 0.15]),
       endB: rng.chance(0.55 - 0.35 * a) ? 'home' : 'chord',
@@ -358,8 +523,10 @@ export class Melody {
         const c = this.credit(k, chord);
         if (c >= STABLE) return;
         // The bar's last note may resolve into the next bar: count it half.
+        // A pedal or repeated note held against the chord is a device, not a mistake: count it lightly.
+        const held = k === ks[j - 1] || k === ks[j - 2];
         const resolves = j + 1 < ks.length ? this.resolvesTo(k, ks[j + 1], chord) : null;
-        unresolved += (resolves === null ? 0.5 : resolves ? 0 : 1) * wts[j] * (c === 0 ? 1 : 0.4);
+        unresolved += (resolves === null ? 0.5 : resolves ? 0 : held ? 0.3 : 1) * wts[j] * (c === 0 ? 1 : 0.4);
       });
       const jump = prevLast === null ? 0 : Math.max(0, Math.abs(ks[0] - prevLast) - 4);
       const sc = -0.8 * (unresolved / tw) - 0.25 * Math.abs(shift) - 0.4 * outside - 0.1 * jump;
@@ -413,6 +580,7 @@ export class Melody {
     const { wts } = info(cell, this.o.genre);
     for (let j = 0; j < ks.length - (keepLast ? 1 : 0); j++) {
       if (wts[j] < STRONG || this.credit(ks[j], chord) > 0) continue; // colour tones (7ths, 9ths) stay
+      if (ks[j] === ks[j - 1] || ks[j] === ks[j - 2]) continue; // pedals and repeated notes stay
       if (j + 1 < ks.length && this.resolvesTo(ks[j], ks[j + 1], chord)) continue;
       if (j + 1 >= ks.length) continue; // may resolve into the next bar
       if (rng.chance(0.25 + this.o.adventure * 0.5)) continue;
@@ -439,9 +607,10 @@ export class Melody {
       let cell: boolean[], ks: number[];
       // In phrase B the last bar always resolves home; ostinato B varies its second bar.
       const k2 = which === 1 && bar === 3 ? 'cad' : which === 1 && h.plan === 'ostinato' && bar === 1 ? 'r' : kind;
-      if (k2 === 'm' || k2 === 'mEnd') {
+      const seq = (SEQ[h.plan]?.[bar] ?? 0) * h.seqStep;
+      if (k2 === 'm' || k2 === 'mEnd' || k2 === 'mv') {
         cell = h.cellA;
-        ks = this.place(h.motif, cell, base, chord, prevLast);
+        ks = this.place(k2 === 'mv' ? h.motifVar : h.motif, cell, base + seq, chord, prevLast);
       } else if (k2 === 'r' || k2 === 'rEnd') {
         cell = h.cellB;
         ks = this.place(which === 1 ? h.response2 : h.response, cell, base + h.respOffset, chord, prevLast);
@@ -513,7 +682,8 @@ export class Melody {
       tense += amount;
       perBar[Math.floor(x.s / 16)] += amount;
       const nx = notes[i + 1];
-      if (!nx || nx.s - x.s > 8 || !this.resolvesTo(x.k, nx.k, chordAt(nx.s))) unresolved += amount * (c === 0 ? 1 : 0.4);
+      const held = notes[i - 1]?.k === x.k || notes[i - 2]?.k === x.k;
+      if (!nx || nx.s - x.s > 8 || !this.resolvesTo(x.k, nx.k, chordAt(nx.s))) unresolved += amount * (c === 0 ? 1 : 0.4) * (held ? 0.3 : 1);
     });
     return { share: strong ? tense / strong : 0, unresolved: strong ? unresolved / strong : 0, perBar };
   }
@@ -549,13 +719,14 @@ export class Melody {
     const moves = semis.slice(1).map((s, i) => s - semis[i]);
     const kMoves = notes.slice(1).map((x, i) => x.k - notes[i].k);
     const m = moves.length;
+    const prof = this.profile;
     let sc = 0;
 
-    // Mostly stepwise (about two-thirds), some repeated notes, not too many.
+    // Step/repeat balance as the character wants it (a singing line steps; an arpeggio doesn't).
     const steps = kMoves.filter((d) => Math.abs(d) === 1).length / m;
     const repeats = kMoves.filter((d) => d === 0).length / m;
-    sc += 1.4 * (1 - Math.min(1, Math.abs(steps - 0.55) * 2));
-    sc -= 1.2 * Math.max(0, repeats - (this.o.genre === 'house' ? 0.45 : 0.35));
+    sc += 1.4 * (1 - Math.min(1, Math.abs(steps - prof.steps) * 2));
+    sc -= 1.2 * Math.max(0, repeats - prof.repeatMax - (this.o.genre === 'house' ? 0.05 : 0));
 
     // Leaps (a fourth or more) should be recovered by a step back the other way.
     let unrecovered = 0, bad = 0;
@@ -567,11 +738,12 @@ export class Melody {
       }
       if (a === 6 || (a > 9 && a !== 12)) bad++; // tritones, awkward large leaps
     }
-    sc -= 0.35 * unrecovered + 0.5 * bad;
+    sc -= prof.leap * unrecovered + 0.5 * bad;
 
-    // Range: about a fifth to just over an octave.
+    // Range that suits the character.
     const span = Math.max(...semis) - Math.min(...semis);
-    sc += span < 5 ? -0.6 : span > 15 ? -0.4 * ((span - 15) / 3 + 1) : 0.5;
+    const [lo, hi] = prof.span;
+    sc += span < lo ? -0.6 : span > hi ? -0.4 * ((span - hi) / 3 + 1) : 0.5;
 
     // One clear high point, not at the very start.
     const top = Math.max(...semis);
@@ -582,7 +754,7 @@ export class Melody {
 
     // Enough different notes to be a tune; no long scale runs (they sound like exercises).
     const distinct = new Set(semis).size;
-    sc += distinct >= 4 ? 0.4 : distinct === 3 ? 0 : -0.8;
+    sc += distinct >= prof.distinct ? 0.4 : distinct === prof.distinct - 1 ? 0 : -0.8;
     let run = 1, longest = 1;
     for (let i = 1; i < m; i++) {
       run = Math.abs(kMoves[i]) === 1 && Math.sign(kMoves[i]) === Math.sign(kMoves[i - 1]) ? run + 1 : 1;
