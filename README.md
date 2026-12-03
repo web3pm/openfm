@@ -103,10 +103,12 @@ prompts/            The track-recipe prompt (single source of truth)
 
   Fills announce section changes, and chords restart on phrase boundaries. Energy per section drives filter brightness and density.
 - **Melodies** (`src/audio/melody.ts`) use generate-and-score. Each track generates about 160 candidate hooks, realises each one over the chord windows the track will play, and scores it:
-  - deliberate tension that resolves: about a quarter of the strong beats sit off the chord (suspensions, a riff held over a moving chord), and those clashes step onto a chord tone; more with higher `adventure`
+  - deliberate tension that resolves: about a third of the strong beats sit off the chord (suspensions, a riff held over a moving chord), and those clashes step onto a chord tone; more with higher `adventure`
   - tension in the middle of a phrase and release at the end, either on the home note or on another tone of the chord underneath
   - mostly stepwise motion, with leaps recovered
   - one clear high point and a comfortable range
+
+  - a third, **peak variation** that develops the hook: it climbs higher, inverts the motif, or intensifies its rhythm with pickups and passing notes. It plays at the peaks. Tracks without peaks (Focus, Deep Work, calm moods) save it for later lifts, and short tracks give it to their last full section.
 
   One candidate is then picked by weighted chance, so the best usually wins and `adventure` lets a quirkier one through now and then. The hook is re-fitted to each four bars of chords as they come.
   - Each track first draws a **character** by weighted chance: a singing line, a pedal riff, an arpeggio, a rhythmic pulse, wide leaps or long notes. Candidates compete only within it, and each character has its own interval moves and its own idea of a good shape, so tracks don't converge on one kind of tune.

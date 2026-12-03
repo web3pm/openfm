@@ -8,7 +8,7 @@
  * of strong melodies, and one is picked with probability weighted by its score.
  *
  * Harmony is scored on *tension that resolves*, not on consonance: about a
- * quarter of the strong-beat weight should sit off the chord (suspensions,
+ * third of the strong-beat weight should sit off the chord (suspensions,
  * appoggiaturas, a riff held over a moving chord), and those clashes should
  * step onto a chord tone. Phrases build tension in the middle and settle at
  * the end: on the home note, or on another tone of the chord underneath.
@@ -169,6 +169,17 @@ export interface Hook {
   lift: number;
   /** How phrase B ends: on the tonic, or on another tone of the chord under it (settled, not closed). */
   endB: 'home' | 'chord';
+  /**
+   * Phrase C, the peak variation: `climb` lifts the motif higher, `inverted`
+   * mirrors it upside down, `dense` adds pickups and passing notes to its rhythm.
+   */
+  variantC: 'climb' | 'inverted' | 'dense';
+  climb: number;
+  cellDense: boolean[];
+  motifDense: number[];
+  response3: number[];
+  cadC: number[];
+  endC: 'home' | 'chord';
 }
 
 // ---------------------------------------------------------------------------
@@ -382,11 +393,11 @@ export class Melody {
     const all: { hook: Hook; score: number }[] = [];
     for (let i = 0; i < count; i++) {
       const hook = this.candidate(rng.fork(1000 + i));
-      all.push({ hook, score: this.rate(hook, quick) });
+      all.push({ hook, score: this.rate(hook, quick, false) });
     }
     all.sort((a, b) => b.score - a.score);
     const pool = all.slice(0, 24);
-    if (contexts.length > 1) for (const p of pool) p.score = this.rate(p.hook, contexts);
+    for (const p of pool) p.score = this.rate(p.hook, contexts, true);
     // Probability-weighted choice: the best usually wins; adventure lets runners-up through.
     const best = Math.max(...pool.map((p) => p.score));
     const temp = 0.06 + 0.45 * opts.adventure;
@@ -395,8 +406,8 @@ export class Melody {
     this.score = chosen.score;
   }
 
-  /** The phrase (0 = statement, 1 = development) realised over four bars of chords. Cached. */
-  phrase(which: 0 | 1, chords: number[]): Phrase {
+  /** The phrase (0 = statement, 1 = development, 2 = peak variation) realised over four bars of chords. Cached. */
+  phrase(which: 0 | 1 | 2, chords: number[]): Phrase {
     const key = `${which}:${chords.join(',')}`;
     let p = this.cache.get(key);
     if (!p) {
@@ -479,6 +490,26 @@ export class Melody {
     const motifVar = [...motif.slice(0, cut), ...tail.slice(1)];
     const ncad = onsets(cellCad);
     const rel = (xs: number[]) => xs.map((x) => x - xs[xs.length - 1]);
+
+    // Phrase C material: the motif's rhythm with one or two added pickups, filled with passing/neighbour notes.
+    const cellDense = [...cellA];
+    for (let add = rng.chance(0.5) ? 2 : 1; add > 0; add--) {
+      const free = cellDense.flatMap((on, i) => (on ? [] : [i]));
+      if (!free.length) break;
+      cellDense[pickW(rng, free, free.map((i) => (cellDense[(i + 1) % 16] ? 3 : i % 2 === 0 ? 1.5 : 0.5)))] = true;
+    }
+    const motifDense: number[] = [];
+    let mi = 0;
+    cellDense.forEach((on, i) => {
+      if (!on) return;
+      if (cellA[i]) {
+        motifDense.push(motif[mi++]);
+      } else {
+        const prev = motifDense.length ? motifDense[motifDense.length - 1] : motif[0];
+        const next = mi < motif.length ? motif[mi] : prev;
+        motifDense.push(next === prev ? prev + (rng.chance(0.5) ? 1 : -1) : prev + Math.sign(next - prev));
+      }
+    });
     return {
       seed: Math.floor(rng.next() * 2 ** 31),
       plan,
@@ -498,6 +529,13 @@ export class Melody {
       respOffset: motif[motif.length - 1] + pickW(rng, [-1, 1, -2, 2, 0], [0.3, 0.3, 0.15, 0.15, 0.1]),
       lift: pickW(rng, [2, 1, 3], [0.6, 0.25, 0.15]),
       endB: rng.chance(0.55 - 0.35 * a) ? 'home' : 'chord',
+      variantC: pickW(rng, ['climb', 'inverted', 'dense'] as const, ch === 'pulse' ? [0.5, 0.15, 0.35] : ch === 'long' ? [0.5, 0.3, 0.2] : [0.4, 0.3, 0.3]),
+      climb: pickW(rng, [2, 3, 4], [0.5, 0.25, 0.25]),
+      cellDense,
+      motifDense,
+      response3: shapedIntervals(rng, onsets(cellB), ch, mode, genre, a, n),
+      cadC: rel(intervals(rng, ncad, mode, genre, a, true)),
+      endC: rng.chance(0.5 - 0.3 * a) ? 'home' : 'chord',
     };
   }
 
@@ -529,7 +567,7 @@ export class Melody {
         unresolved += (resolves === null ? 0.5 : resolves ? 0 : held ? 0.3 : 1) * wts[j] * (c === 0 ? 1 : 0.4);
       });
       const jump = prevLast === null ? 0 : Math.max(0, Math.abs(ks[0] - prevLast) - 4);
-      const sc = -0.8 * (unresolved / tw) - 0.25 * Math.abs(shift) - 0.4 * outside - 0.1 * jump;
+      const sc = -0.6 * (unresolved / tw) - 0.25 * Math.abs(shift) - 0.4 * outside - 0.1 * jump;
       if (sc > bestScore) {
         bestScore = sc;
         best = ks;
@@ -583,7 +621,7 @@ export class Melody {
       if (ks[j] === ks[j - 1] || ks[j] === ks[j - 2]) continue; // pedals and repeated notes stay
       if (j + 1 < ks.length && this.resolvesTo(ks[j], ks[j + 1], chord)) continue;
       if (j + 1 >= ks.length) continue; // may resolve into the next bar
-      if (rng.chance(0.25 + this.o.adventure * 0.5)) continue;
+      if (rng.chance(0.4 + this.o.adventure * 0.5)) continue;
       for (const dlt of [-1, 1]) {
         const k = ks[j] + dlt;
         if (k < 0 || k > this.maxIdx || this.credit(k, chord) < 0.75) continue;
@@ -596,28 +634,35 @@ export class Melody {
   }
 
   /** k-indices (or null) for 64 steps. */
-  private realize(h: Hook, which: 0 | 1, chords: number[]): (number | null)[] {
+  private realize(h: Hook, which: 0 | 1 | 2, chords: number[]): (number | null)[] {
     const rng = new Rng(h.seed ^ (which * 7919) ^ (chords.reduce((a, c) => a * 8 + c, 1) * 104729));
     const out: (number | null)[] = new Array(64).fill(null);
-    const lift = which === 1 ? h.lift : 0;
+    const dev = which >= 1;
+    const peak = which === 2;
+    const lift = which === 0 ? 0 : which === 1 ? h.lift : h.lift + (h.variantC === 'climb' ? h.climb : 0);
     const base = h.anchor + lift;
     let prevLast: number | null = null;
     PLANS[h.plan].forEach((kind, bar) => {
       const chord = chords[bar] ?? chords[0];
       let cell: boolean[], ks: number[];
-      // In phrase B the last bar always resolves home; ostinato B varies its second bar.
-      const k2 = which === 1 && bar === 3 ? 'cad' : which === 1 && h.plan === 'ostinato' && bar === 1 ? 'r' : kind;
+      // Developing phrases always close their last bar; ostinato B and C vary their second bar.
+      const k2 = dev && bar === 3 ? 'cad' : dev && h.plan === 'ostinato' && bar === 1 ? 'r' : kind;
       const seq = (SEQ[h.plan]?.[bar] ?? 0) * h.seqStep;
       if (k2 === 'm' || k2 === 'mEnd' || k2 === 'mv') {
+        let rel = k2 === 'mv' ? h.motifVar : h.motif;
         cell = h.cellA;
-        ks = this.place(k2 === 'mv' ? h.motifVar : h.motif, cell, base + seq, chord, prevLast);
+        if (peak && h.variantC === 'dense' && k2 !== 'mv') {
+          cell = h.cellDense;
+          rel = h.motifDense;
+        } else if (peak && h.variantC === 'inverted') rel = rel.map((x) => -x);
+        ks = this.place(rel, cell, base + seq, chord, prevLast);
       } else if (k2 === 'r' || k2 === 'rEnd') {
         cell = h.cellB;
-        ks = this.place(which === 1 ? h.response2 : h.response, cell, base + h.respOffset, chord, prevLast);
+        ks = this.place([h.response, h.response2, h.response3][which], cell, base + h.respOffset, chord, prevLast);
       } else {
         cell = h.cellCad;
-        const tgt = this.target(which === 1 ? h.endB : 'open', prevLast ?? base, chord);
-        ks = (which === 1 ? h.cadB : h.cadA).map((r) => Math.max(0, Math.min(this.maxIdx, tgt + r)));
+        const tgt = this.target(which === 0 ? 'open' : which === 1 ? h.endB : h.endC, prevLast ?? base, chord);
+        ks = [h.cadA, h.cadB, h.cadC][which].map((r) => Math.max(0, Math.min(this.maxIdx, tgt + r)));
       }
       const endsOpen = k2 === 'mEnd' || k2 === 'rEnd';
       if (endsOpen) ks[ks.length - 1] = this.target('open', ks[ks.length - 1], chord);
@@ -638,10 +683,11 @@ export class Melody {
   // ---- scoring ----
 
   /** Score a hook over the given chord contexts. Higher is better; roughly 0–8. */
-  private rate(h: Hook, contexts: number[][]): number {
+  private rate(h: Hook, contexts: number[][], withPeak: boolean): number {
     let harmony = 0, shape = 0, n = 0;
-    for (const which of [0, 1] as const) {
+    for (const which of (withPeak ? [0, 1, 2] : [0, 1]) as (0 | 1 | 2)[]) {
       contexts.forEach((ctx, ci) => {
+        if (which === 2 && ci > 0) return; // the peak variation: one window is enough
         const p = this.realize(h, which, ctx);
         harmony += this.tensionScore(p, ctx, which);
         // Shape barely depends on chords: rate it on the first context only.
@@ -693,11 +739,11 @@ export class Melody {
    * weight off the chord (more with adventure), clashes that step onto a chord
    * tone, tension in the middle of the phrase, release at the end.
    */
-  private tensionScore(p: (number | null)[], chords: number[], which: 0 | 1): number {
+  private tensionScore(p: (number | null)[], chords: number[], which: 0 | 1 | 2): number {
     const t = this.tension(p, chords);
-    const target = 0.2 + 0.25 * this.o.adventure;
-    let sc = 1.6 * (1 - Math.min(1, Math.abs(t.share - target) / 0.2));
-    sc -= 2.5 * t.unresolved;
+    const target = 0.3 + 0.3 * this.o.adventure + (which === 2 ? 0.05 : 0);
+    let sc = 1.6 * (1 - Math.min(1, Math.abs(t.share - target) / 0.22));
+    sc -= 1.8 * t.unresolved;
     // Build then release: more tension in bars 2–3 than in the closing bar.
     const middle = (t.perBar[1] + t.perBar[2]) / 2;
     if (middle > 0 && t.perBar[3] <= middle) sc += 0.5;

@@ -33,8 +33,8 @@ export interface Section {
   altHarmony: boolean;
   /** Halve the harmonic rhythm (chords last twice as long). */
   slowHarmony: boolean;
-  /** Which melodic phrase the lead plays: 0 = statement, 1 = development. */
-  phrase: 0 | 1;
+  /** Which melodic phrase the lead plays: 0 = statement, 1 = development, 2 = peak variation. */
+  phrase: 0 | 1 | 2;
   /** Drum fill in the last bar, leading into the next section. */
   fill: boolean;
   /** Noise riser across this section into the next. */
@@ -115,7 +115,7 @@ function base(kind: SectionKind, cls: FormClass): Omit<Section, 'start' | 'bars'
     case 'build':
       return { ...s, energy: 0.55, layers: ON('pad', 'arp', 'drums', 'texture'), drums: 'build', riser: true };
     case 'peak':
-      return { ...s, energy: 1, layers: ON('pad', 'bass', 'arp', 'lead', 'drums', 'texture'), drums: 'full', impact: true, phrase: 1 };
+      return { ...s, energy: 1, layers: ON('pad', 'bass', 'arp', 'lead', 'drums', 'texture'), drums: 'full', impact: true, phrase: 2 };
     case 'outro':
       return { ...s, energy: 0.4, layers: ON('pad', 'bass', 'arp', 'drums', 'texture'), drums: 'main' };
   }
@@ -175,7 +175,9 @@ export function planForm(r: Recipe, totalBars: number): Form {
       // Later passes shorten breakdowns so the track keeps moving.
       if (pass > 0 && spec[0] === 'break') len = 1;
       len = Math.min(len, room - used);
-      middle.push([spec[0], len, spec[2]]);
+      // Tracks without peaks save the peak variation for later lifts.
+      const over = pass > 0 && spec[0] === 'lift' && cls !== 'dance' ? { ...spec[2], phrase: 2 as const } : spec[2];
+      middle.push([spec[0], len, over]);
       used += len;
     }
     pass++;
@@ -199,6 +201,20 @@ export function planForm(r: Recipe, totalBars: number): Form {
     if (!s.layers.pad && !s.layers.arp) s.layers.pad = avail.pad; // never empty
     sections.push(s);
     bar += s.bars;
+  }
+
+  // Short tracks may have no peak (or later lift): give the peak melody to the last
+  // full section before the outro, so every track with a lead reaches its climax.
+  if (avail.lead && !sections.some((s) => s.phrase === 2)) {
+    const firstLead = sections.findIndex((s) => s.layers.lead);
+    for (let i = sections.length - 1; i > firstLead && firstLead >= 0; i--) {
+      const s = sections[i];
+      if (s.kind === 'groove' || s.kind === 'lift' || s.kind === 'peak') {
+        s.phrase = 2;
+        s.layers = { ...s.layers, lead: true };
+        break;
+      }
+    }
   }
 
   // Fills announce a change: only where the next section differs and drums are playing.

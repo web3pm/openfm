@@ -62,6 +62,24 @@ describe('melody', () => {
     expect(home).toBeLessThan(N * 0.9);
   });
 
+  it('has a third, peak variation that develops the hook', () => {
+    const chords = [1, 6, 3, 7];
+    const kinds = new Set<string>();
+    for (let seed = 1; seed <= 30; seed++) {
+      const m = make(seed);
+      const [a, b, c] = ([0, 1, 2] as const).map((w) => m.phrase(w, chords));
+      expect(c).toHaveLength(64);
+      expect(c).not.toEqual(a);
+      expect(c).not.toEqual(b);
+      kinds.add(m.hook.variantC);
+      // It still lands at the end: the key's home note, or a chord tone.
+      const last = [...c].reverse().find((x) => x !== null)!;
+      const rel = ((((last % 7) - (chords[3] - 1)) % 7) + 7) % 7;
+      if (last % 7 !== 0) expect([0, 2, 4, 6]).toContain(rel);
+    }
+    expect(kinds.size).toBe(3);
+  });
+
   it('uses deliberate tension, and resolves most of it', () => {
     const chords = [1, 6, 3, 7];
     let share = 0, unresolved = 0, tense = 0;
