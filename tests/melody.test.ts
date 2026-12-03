@@ -18,22 +18,6 @@ const make = (seed: number, o: Partial<{ scale: ScaleName; genre: Genre; mode: M
   });
 };
 
-/** Share of strong-beat notes (beats 1 and 3, and long notes) that are chord tones. */
-function strongFit(m: Melody, chords: number[]): number {
-  let hits = 0, total = 0;
-  for (const which of [0, 1] as const) {
-    const p = m.phrase(which, chords);
-    p.forEach((deg, s) => {
-      if (deg === null || (s % 16 !== 0 && s % 16 !== 8)) return;
-      const bar = Math.floor(s / 16);
-      const rel = ((((deg % 7) - (chords[bar] - 1)) % 7) + 7) % 7;
-      total++;
-      if (rel === 0 || rel === 2 || rel === 4 || rel === 6) hits++;
-    });
-  }
-  return total ? hits / total : 1;
-}
-
 describe('melody', () => {
   it('is deterministic for a seed', () => {
     const a = make(42).phrase(0, [1, 6, 3, 7]);
@@ -63,20 +47,51 @@ describe('melody', () => {
     }
   });
 
-  it('phrase B resolves to the tonic', () => {
-    for (let seed = 1; seed <= 30; seed++) {
-      const p = make(seed).phrase(1, [1, 6, 3, 7]);
+  it('phrase B lands on a chord tone: often the tonic, not always', () => {
+    const chords = [1, 6, 3, 7];
+    let home = 0;
+    const N = 60;
+    for (let seed = 1; seed <= N; seed++) {
+      const p = make(seed).phrase(1, chords);
       const last = [...p].reverse().find((x) => x !== null)!;
-      expect(last % 7).toBe(0);
+      const rel = ((((last % 7) - (chords[3] - 1)) % 7) + 7) % 7;
+      if (last % 7 === 0) home++; // the key's home note
+      else expect([0, 2, 4, 6]).toContain(rel); // or settled on the chord under it (7ths count in house)
     }
+    expect(home).toBeGreaterThan(N * 0.2);
+    expect(home).toBeLessThan(N * 0.9);
   });
 
-  it('puts chord tones on strong beats far more often than chance', () => {
-    let sum = 0;
-    const N = 40;
-    for (let seed = 1; seed <= N; seed++) sum += strongFit(make(seed), [1, 6, 3, 7]);
-    // A random diatonic note is a chord tone (incl. 7th) 4 times in 7 ≈ 57%.
-    expect(sum / N).toBeGreaterThan(0.85);
+  it('uses deliberate tension, and resolves most of it', () => {
+    const chords = [1, 6, 3, 7];
+    let share = 0, unresolved = 0, tense = 0;
+    const N = 60;
+    for (let seed = 1; seed <= N; seed++) {
+      const m = make(seed);
+      for (const which of [0, 1] as const) {
+        const t = m.tension(m.phrase(which, chords).map((d) => (d === null ? null : m['kOf'](d))), chords);
+        share += t.share / (2 * N);
+        unresolved += t.unresolved / (2 * N);
+        if (t.share > 0) tense++;
+      }
+    }
+    expect(share).toBeGreaterThan(0.1); // not wall-to-wall consonance
+    expect(share).toBeLessThan(0.45); // but not random either
+    expect(unresolved).toBeLessThan(share / 2); // most tension resolves
+    expect(tense).toBeGreaterThan(N); // most phrases have some
+  });
+
+  it('chooses more tension with more adventure', () => {
+    const avg = (adventure: number) => {
+      let s = 0;
+      for (let seed = 1; seed <= 40; seed++) {
+        const m = make(seed, { adventure });
+        const chords = [1, 6, 3, 7];
+        s += m.tension(m.phrase(0, chords).map((d) => (d === null ? null : m['kOf'](d))), chords).share;
+      }
+      return s / 40;
+    };
+    expect(avg(0.8)).toBeGreaterThan(avg(0.05));
   });
 
   it('repeats material: hook phrases reuse their rhythm', () => {

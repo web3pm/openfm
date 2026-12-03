@@ -65,7 +65,7 @@ Reply with one JSON code block (```json … ```) containing the recipe. Use exac
 - `chordBars`: bars per chord. 1 = lively, 2 = typical, 4 = slow and spacious.
 - `brightness`: filter openness. 0.1–0.3 dark and warm (sleep), 0.4–0.6 neutral, 0.7–0.9 bright and crisp.
 - `density`: how busy the arp, lead and drums are.
-- Lead `melody` and `adventure` are optional; leave them out unless the vibe asks. The player writes its own melody, fitted to the chords. `hook` is a repeating, catchy riff (the default for house, electronic and lo-fi), and `walk` is a freer, flowing line (the default for ambient, cinematic and calm moods). `adventure` is how often a less conventional melody is chosen: 0.1 is safe and familiar, 0.25 is the usual amount, and 0.6 or more is quirky.
+- Lead `melody` and `adventure` are optional; leave them out unless the vibe asks. The player writes its own melody, fitted to the chords. `hook` is a repeating, catchy riff (the default for house, electronic and lo-fi), and `walk` is a freer, flowing line (the default for ambient, cinematic and calm moods). `adventure` sets how much unresolved-sounding tension the melody leans into, and how often a less conventional melody is chosen: 0.1 is safe and familiar, 0.25 is the usual amount, and 0.6 or more is quirky.
 - `space`: reverb size and mix. 0.2 is dry and close, 0.9 is cavernous.
 - `swing`: 0 is straight. 0.15–0.3 gives a lo-fi or hip-hop shuffle.
 - `neural.rate`: optional exact Hz inside the band (it is snapped to the nearest tempo multiple). Omit it to use the band's default.

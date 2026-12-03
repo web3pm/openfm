@@ -6,7 +6,14 @@
  * anchor pitch. Many candidate hooks are generated, each is realised over the
  * chord progressions the track will actually play, scored on well-known traits
  * of strong melodies, and one is picked with probability weighted by its score.
- * `adventure` (0–1) sets how often a less conventional candidate wins.
+ *
+ * Harmony is scored on *tension that resolves*, not on consonance: about a
+ * quarter of the strong-beat weight should sit off the chord (suspensions,
+ * appoggiaturas, a riff held over a moving chord), and those clashes should
+ * step onto a chord tone. Phrases build tension in the middle and settle at
+ * the end: on the home note, or on another tone of the chord underneath.
+ * `adventure` (0–1) raises the tension target and how often a less
+ * conventional candidate wins.
  *
  * Two modes:
  *  - `hook`: rhythm cells come from a curated, genre-specific library and the
@@ -108,6 +115,8 @@ export interface Hook {
   anchor: number;
   respOffset: number;
   lift: number;
+  /** How phrase B ends: on the tonic, or on another tone of the chord under it (settled, not closed). */
+  endB: 'home' | 'chord';
 }
 
 // ---------------------------------------------------------------------------
@@ -185,6 +194,11 @@ function intervals(rng: Rng, count: number, mode: MelodyMode, genre: Genre, a: n
   }
   return out;
 }
+
+/** Metric weight at or above which a note is heard as structural. */
+const STRONG = 0.7;
+/** Chord credit at or above which a note sounds settled (chord tones; 7ths in house). */
+const STABLE = 0.75;
 
 /** Per-cell onset positions and metric weights, computed once per cell. */
 const cellInfo = new WeakMap<boolean[], { idx: number[]; wts: number[] }>();
@@ -318,12 +332,17 @@ export class Melody {
       anchor: Math.round(this.maxIdx * 0.4) + rng.int(-2, 2),
       respOffset: motif[motif.length - 1] + pickW(rng, [-1, 1, -2, 2, 0], [0.3, 0.3, 0.15, 0.15, 0.1]),
       lift: pickW(rng, [2, 1, 3], [0.6, 0.25, 0.15]),
+      endB: rng.chance(0.55 - 0.35 * a) ? 'home' : 'chord',
     };
   }
 
   // ---- realisation over chords ----
 
-  /** Place an interval pattern near `nominal`, shifting it (shape intact) to best fit the chord. */
+  /**
+   * Place an interval pattern near `nominal` (shape intact). It stays put if it
+   * can: a riff held over a moving chord is where good tension comes from. It
+   * only shifts to avoid clashes that would not resolve.
+   */
   private place(rel: number[], cell: boolean[], nominal: number, chord: number, prevLast: number | null): number[] {
     const { wts } = info(cell, this.o.genre);
     let best: number[] = [];
@@ -332,13 +351,18 @@ export class Melody {
       const ks = rel.map((r) => nominal + shift + r);
       const lo = Math.min(...ks), hi = Math.max(...ks);
       const outside = Math.max(0, -lo) + Math.max(0, hi - this.maxIdx);
-      let fit = 0, tw = 0;
+      let unresolved = 0, tw = 0;
       ks.forEach((k, j) => {
-        fit += wts[j] * this.credit(k, chord);
         tw += wts[j];
+        if (wts[j] < STRONG) return;
+        const c = this.credit(k, chord);
+        if (c >= STABLE) return;
+        // The bar's last note may resolve into the next bar: count it half.
+        const resolves = j + 1 < ks.length ? this.resolvesTo(k, ks[j + 1], chord) : null;
+        unresolved += (resolves === null ? 0.5 : resolves ? 0 : 1) * wts[j] * (c === 0 ? 1 : 0.4);
       });
       const jump = prevLast === null ? 0 : Math.max(0, Math.abs(ks[0] - prevLast) - 4);
-      const sc = fit / tw - 0.12 * Math.abs(shift) - 0.4 * outside - 0.1 * jump;
+      const sc = -0.8 * (unresolved / tw) - 0.25 * Math.abs(shift) - 0.4 * outside - 0.1 * jump;
       if (sc > bestScore) {
         bestScore = sc;
         best = ks;
@@ -347,9 +371,26 @@ export class Melody {
     return best.map((k) => Math.max(0, Math.min(this.maxIdx, k)));
   }
 
-  /** Pick the closing note: tonic for a full cadence, else a stable open tone; chord tones preferred. */
-  private target(home: boolean, nominal: number, chord: number): number {
-    const prefs: Record<number, number> = home ? { 0: 1 } : { 4: 1, 2: 0.8, 1: 0.45 };
+  /**
+   * Pick a closing note. `home`: the tonic. `chord`: any settled tone of the
+   * chord underneath (3rd and 5th favoured). `open`: a half-cadence tone
+   * (5th, 3rd or 2nd) that leaves the phrase hanging.
+   */
+  private target(end: 'home' | 'chord' | 'open', nominal: number, chord: number): number {
+    if (end === 'chord') {
+      let best = nominal, bestScore = -Infinity;
+      for (let k = 0; k <= this.maxIdx; k++) {
+        if (this.credit(k, chord) < 1) continue;
+        const rel = ((((this.deg(k) % 7) - (chord - 1)) % 7) + 7) % 7;
+        const sc = (rel === 0 ? 0.6 : 1) - 0.15 * Math.abs(k - nominal);
+        if (sc > bestScore) {
+          bestScore = sc;
+          best = k;
+        }
+      }
+      return best;
+    }
+    const prefs: Record<number, number> = end === 'home' ? { 0: 1 } : { 4: 1, 2: 0.8, 1: 0.7 };
     let best = this.kOf(0), bestScore = -Infinity;
     for (let k = 0; k <= this.maxIdx; k++) {
       const p = prefs[((this.deg(k) % 7) + 7) % 7];
@@ -363,12 +404,18 @@ export class Melody {
     return best;
   }
 
-  /** Nudge strong-beat non-chord tones onto a neighbouring chord tone (less often with more adventure). */
+  /**
+   * Fix strong-beat clashes that go nowhere: a dissonance that steps onto a
+   * chord tone is left alone (that is tension that resolves); one that doesn't
+   * is usually nudged onto a neighbouring chord tone.
+   */
   private snap(ks: number[], cell: boolean[], chord: number, rng: Rng, keepLast: boolean) {
     const { wts } = info(cell, this.o.genre);
     for (let j = 0; j < ks.length - (keepLast ? 1 : 0); j++) {
-      if (wts[j] < 0.7 || this.credit(ks[j], chord) >= 0.75) continue;
-      if (rng.chance(this.o.adventure * 0.7)) continue;
+      if (wts[j] < STRONG || this.credit(ks[j], chord) > 0) continue; // colour tones (7ths, 9ths) stay
+      if (j + 1 < ks.length && this.resolvesTo(ks[j], ks[j + 1], chord)) continue;
+      if (j + 1 >= ks.length) continue; // may resolve into the next bar
+      if (rng.chance(0.25 + this.o.adventure * 0.5)) continue;
       for (const dlt of [-1, 1]) {
         const k = ks[j] + dlt;
         if (k < 0 || k > this.maxIdx || this.credit(k, chord) < 0.75) continue;
@@ -400,11 +447,11 @@ export class Melody {
         ks = this.place(which === 1 ? h.response2 : h.response, cell, base + h.respOffset, chord, prevLast);
       } else {
         cell = h.cellCad;
-        const tgt = this.target(which === 1, prevLast ?? base, chord);
+        const tgt = this.target(which === 1 ? h.endB : 'open', prevLast ?? base, chord);
         ks = (which === 1 ? h.cadB : h.cadA).map((r) => Math.max(0, Math.min(this.maxIdx, tgt + r)));
       }
       const endsOpen = k2 === 'mEnd' || k2 === 'rEnd';
-      if (endsOpen) ks[ks.length - 1] = this.target(false, ks[ks.length - 1], chord);
+      if (endsOpen) ks[ks.length - 1] = this.target('open', ks[ks.length - 1], chord);
       this.snap(ks, cell, chord, rng, k2 === 'cad' || endsOpen);
       let j = 0;
       cell.forEach((on, s) => {
@@ -423,18 +470,17 @@ export class Melody {
 
   /** Score a hook over the given chord contexts. Higher is better; roughly 0–8. */
   private rate(h: Hook, contexts: number[][]): number {
-    let fit = 0, shape = 0, n = 0;
+    let harmony = 0, shape = 0, n = 0;
     for (const which of [0, 1] as const) {
       contexts.forEach((ctx, ci) => {
         const p = this.realize(h, which, ctx);
-        fit += this.chordFit(p, ctx);
+        harmony += this.tensionScore(p, ctx, which);
         // Shape barely depends on chords: rate it on the first context only.
-        if (ci === 0) shape += this.shapeScore(p, which);
+        if (ci === 0) shape += this.shapeScore(p);
         n++;
       });
     }
-    const fitW = 3 * (1 - 0.4 * this.o.adventure);
-    return (fit / n) * fitW + shape / 2;
+    return harmony / n + shape / 2;
   }
 
   private notesOf(p: (number | null)[]): { s: number; k: number; len: number }[] {
@@ -446,18 +492,57 @@ export class Melody {
     return out;
   }
 
-  private chordFit(p: (number | null)[], chords: number[]): number {
-    let fit = 0, tw = 0;
-    for (const x of this.notesOf(p)) {
+  /** Does a non-chord tone resolve: step (or hold, if the chord changes) onto a chord tone? */
+  private resolvesTo(k: number, next: number, nextChord: number): boolean {
+    return Math.abs(next - k) <= 1 && this.credit(next, nextChord) >= STABLE;
+  }
+
+  /** Strong-beat tension and how it resolves, per phrase. */
+  tension(p: (number | null)[], chords: number[]) {
+    const notes = this.notesOf(p);
+    const chordAt = (s: number) => chords[Math.floor(s / 16)] ?? chords[0];
+    let strong = 0, tense = 0, unresolved = 0;
+    const perBar = [0, 0, 0, 0];
+    notes.forEach((x, i) => {
       const w = stepWeight(x.s % 16, x.len, this.o.genre);
-      fit += w * this.credit(x.k, chords[Math.floor(x.s / 16)] ?? chords[0]);
-      tw += w;
+      if (w < STRONG) return;
+      strong += w;
+      const c = this.credit(x.k, chordAt(x.s));
+      if (c >= STABLE) return;
+      const amount = w * (c === 0 ? 1 : 0.5); // 7ths and 9ths are milder colour
+      tense += amount;
+      perBar[Math.floor(x.s / 16)] += amount;
+      const nx = notes[i + 1];
+      if (!nx || nx.s - x.s > 8 || !this.resolvesTo(x.k, nx.k, chordAt(nx.s))) unresolved += amount * (c === 0 ? 1 : 0.4);
+    });
+    return { share: strong ? tense / strong : 0, unresolved: strong ? unresolved / strong : 0, perBar };
+  }
+
+  /**
+   * Reward deliberate tension that resolves: about `target` of the strong-beat
+   * weight off the chord (more with adventure), clashes that step onto a chord
+   * tone, tension in the middle of the phrase, release at the end.
+   */
+  private tensionScore(p: (number | null)[], chords: number[], which: 0 | 1): number {
+    const t = this.tension(p, chords);
+    const target = 0.2 + 0.25 * this.o.adventure;
+    let sc = 1.6 * (1 - Math.min(1, Math.abs(t.share - target) / 0.2));
+    sc -= 2.5 * t.unresolved;
+    // Build then release: more tension in bars 2–3 than in the closing bar.
+    const middle = (t.perBar[1] + t.perBar[2]) / 2;
+    if (middle > 0 && t.perBar[3] <= middle) sc += 0.5;
+    // The phrase must land: phrase B ends on the key's home note or on the chord under it.
+    const notes = this.notesOf(p);
+    const last = notes[notes.length - 1];
+    if (last) {
+      const settled = this.credit(last.k, chords[3] ?? chords[0]) >= STABLE || ((this.deg(last.k) % 7) + 7) % 7 === 0;
+      sc += settled ? 0.4 : which === 1 ? -0.8 : 0;
     }
-    return tw ? fit / tw : 0;
+    return sc;
   }
 
   /** Context-free traits of a good line: steps over leaps, recovered leaps, a single climax, a comfortable range. */
-  private shapeScore(p: (number | null)[], which: 0 | 1): number {
+  private shapeScore(p: (number | null)[]): number {
     const notes = this.notesOf(p);
     if (notes.length < 3) return 0;
     const semis = notes.map((x) => this.semi(x.k));
@@ -505,11 +590,10 @@ export class Melody {
     }
     sc -= longest >= 4 ? 0.3 * (longest - 3) : 0;
 
-    // A clean ending: phrase B lands on the tonic, phrase A on a stable tone.
+    // A clean ending: a stable scale tone (whether it is the tonic is the hook's own choice).
     const last = notes[notes.length - 1];
     const lastDeg = ((this.deg(last.k) % 7) + 7) % 7;
-    if (which === 1) sc += lastDeg === 0 ? 0.5 : -0.3;
-    else sc += lastDeg === 0 || lastDeg === 2 || lastDeg === 4 ? 0.3 : 0;
+    sc += lastDeg === 0 || lastDeg === 2 || lastDeg === 4 ? 0.3 : 0;
     return sc;
   }
 }
