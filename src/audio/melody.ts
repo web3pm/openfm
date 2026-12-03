@@ -1,0 +1,547 @@
+/**
+ * Melody composer: generate-and-score.
+ *
+ * A melody is a *hook*: two one-bar rhythm cells, a few short interval
+ * patterns, a phrase plan (how the bars repeat and answer each other) and an
+ * anchor pitch. Many candidate hooks are generated, each is realised over the
+ * chord progressions the track will actually play, scored on well-known traits
+ * of strong melodies, and one is picked with probability weighted by its score.
+ * `adventure` (0–1) sets how often a less conventional candidate wins.
+ *
+ * Two modes:
+ *  - `hook`: rhythm cells come from a curated, genre-specific library and the
+ *    plans favour repetition (riffs, ostinatos, call and answer). For house,
+ *    electronic and lo-fi.
+ *  - `walk`: rhythms are drawn per step (as before) and the plan is a simple
+ *    call and answer, but pitches are still chord-aware and scored. For
+ *    ambient, cinematic and calm moods, where a riff would feel wrong.
+ *
+ * Pitches are handled as indices into the melodic scale (`k`): 0 = tonic,
+ * 1 = next allowed scale note, etc., so pentatonics work the same way as
+ * seven-note modes. Output is absolute 0-based scale degrees, as before.
+ *
+ * Everything here is pure and synchronous; composing takes a few milliseconds.
+ */
+import type { Genre } from '../recipe/schema';
+import { Rng } from './rng';
+import { SCALES, melodicDegrees, type ScaleName } from './theory';
+
+export type MelodyMode = 'hook' | 'walk';
+/** 64 sixteenth steps (4 bars); a number is a scale degree (0-based, may exceed 6), null = no new note. */
+export type Phrase = (number | null)[];
+
+export interface MelodyOptions {
+  scale: ScaleName;
+  genre: Genre;
+  mode: MelodyMode;
+  /** 0–1 note density. */
+  density: number;
+  /** 0–1: how often unusual candidates win, and how far intervals may leap. */
+  adventure: number;
+  /** Seventh chords under the melody (sevenths then count as chord tones). */
+  sevenths: boolean;
+  /** Four-bar chord contexts (1-based scale degrees per bar) the track will play; used for scoring. */
+  contexts: number[][];
+  /** Candidates to generate. */
+  candidates?: number;
+}
+
+// ---------------------------------------------------------------------------
+// Rhythm cells (one bar, 16 steps). Curated per genre: these carry most of the
+// "catchiness". x = note onset.
+// ---------------------------------------------------------------------------
+
+const CELLS: Record<Genre, string[]> = {
+  // Syncopated mallet/bell riffs: offbeat 8ths, dotted-8th figures, space at the end of the bar.
+  house: [
+    'x..x..x.....x...', '..x..x....x..x..', '..x.x...x.x..x..', '...x..x...x..x..',
+    'x..x...x..x.x...', '..x...x.x...x...', 'x.....x...x..x..', '..x..x..x.......',
+    'x..x..x..x..x...', 'x..x..x...x.....', '..x...x...x.x...', 'x.x...x..x......',
+  ],
+  // Trance/progressive riffs: more on-grid 8ths, some 16th pickups.
+  electronic: [
+    'x...x.x...x.x...', 'x..x..x.x.......', 'x.x...x.x...x...', 'x...x...x.x.x...',
+    'x..x..x...x.....', 'x.......x.x.x...', '..x.x.x...x.....', 'x...x..x..x.....',
+    'x.x.x...x.......', 'x..x..x..x..x.x.',
+  ],
+  // Laid-back phrases with room to breathe; swing comes from the recipe.
+  lofi: [
+    'x.....x...x.....', '..x...x.......x.', 'x...x.....x.....', '......x.x...x...',
+    'x.......x..x....', '..x.x.....x.....', 'x.....x.x.......', '....x...x.x.....',
+    'x...x...x.......', '..x.....x...x...',
+  ],
+  // Long tones (used only if a recipe asks for hook mode here).
+  ambient: ['x.......x.......', 'x.....x.........', 'x.......x...x...', 'x...........x...', '....x.......x...', 'x.....x...x.....'],
+  cinematic: ['x.......x.......', 'x.....x...x.....', 'x...x...x.......', 'x.......x...x...', 'x...........x...', '..x.....x.......'],
+};
+
+type PlanName = 'statement' | 'twice' | 'riff' | 'ostinato';
+const PLAN_WEIGHTS: Record<Genre, Record<PlanName, number>> = {
+  house: { statement: 0.2, twice: 0.15, riff: 0.35, ostinato: 0.3 },
+  electronic: { statement: 0.25, twice: 0.25, riff: 0.3, ostinato: 0.2 },
+  lofi: { statement: 0.45, twice: 0.3, riff: 0.2, ostinato: 0.05 },
+  ambient: { statement: 0.5, twice: 0.3, riff: 0.2, ostinato: 0 },
+  cinematic: { statement: 0.5, twice: 0.3, riff: 0.2, ostinato: 0 },
+};
+
+/** What a bar plays: the motif, a response, or a cadence; `lift` raises motif anchors in phrase B. */
+type BarKind = 'm' | 'r' | 'cad' | 'mEnd' | 'rEnd';
+const PLANS: Record<PlanName, BarKind[]> = {
+  statement: ['m', 'r', 'm', 'cad'], // call, answer, call, resolve
+  twice: ['m', 'm', 'r', 'cad'], // say it twice, then extend and resolve
+  riff: ['m', 'r', 'm', 'rEnd'], // a two-bar riff; the last note settles
+  ostinato: ['m', 'm', 'm', 'mEnd'], // one-bar riff over moving chords
+};
+
+/** A candidate melody, independent of the chords under it. */
+export interface Hook {
+  seed: number;
+  plan: PlanName;
+  cellA: boolean[];
+  cellB: boolean[];
+  cellCad: boolean[];
+  motif: number[];
+  response: number[];
+  response2: number[];
+  cadA: number[]; // relative to the final note (last entry 0)
+  cadB: number[];
+  anchor: number;
+  respOffset: number;
+  lift: number;
+}
+
+// ---------------------------------------------------------------------------
+
+const toCell = (s: string) => [...s].map((c) => c === 'x');
+const onsets = (cell: boolean[]) => cell.reduce((n, on) => n + (on ? 1 : 0), 0);
+
+function pickW<T>(rng: Rng, items: readonly T[], weights: readonly number[]): T {
+  const total = weights.reduce((a, b) => a + b, 0);
+  let x = rng.next() * total;
+  for (let i = 0; i < items.length; i++) {
+    x -= weights[i];
+    if (x < 0) return items[i];
+  }
+  return items[items.length - 1];
+}
+
+/** Metric weight of a step: how "heard" a note there is. Long notes count as strong. */
+function stepWeight(s: number, len: number, genre: Genre): number {
+  let w = s === 0 ? 1 : s === 8 ? 0.9 : s % 4 === 0 ? 0.75 : s % 2 === 0 ? (genre === 'house' ? 0.7 : 0.45) : 0.25;
+  if (len >= 4) w = Math.max(w, 0.8);
+  return w;
+}
+
+/** Note lengths in steps (until the next onset in the bar, or 4 past the last). */
+function lengths(cell: boolean[]): number[] {
+  const idx = cell.flatMap((on, i) => (on ? [i] : []));
+  return idx.map((s, j) => (j + 1 < idx.length ? idx[j + 1] - s : Math.min(8, 16 - s)));
+}
+
+/** Procedural rhythm (walk mode), with the same per-genre feel as the original sequencer. */
+function walkCell(rng: Rng, genre: Genre, d: number): boolean[] {
+  const house = genre === 'house';
+  const out = new Array<boolean>(16).fill(false);
+  let last = -3;
+  for (let i = 0; i < 16; i++) {
+    const p = house
+      ? (i % 4 === 2 ? 0.55 : i % 4 === 0 ? 0.3 : i % 2 === 1 ? 0.12 + d * 0.15 : 0.15)
+      : (i % 8 === 0 ? 0.3 + d * 0.4 : i % 4 === 0 ? 0.1 + d * 0.3 : i % 2 === 0 ? d * 0.15 : d * 0.03);
+    if (i - last >= 2 && rng.chance(p)) {
+      out[i] = true;
+      last = i;
+    }
+  }
+  if (!out.some(Boolean)) out[house ? 2 : 0] = true;
+  return out;
+}
+
+/**
+ * Interval pattern of `count` notes, relative to the first (0). Mostly steps;
+ * leaps are rarer, larger with more adventure, and usually recovered by a step
+ * back the other way. Drifts back toward the start so motifs stay compact.
+ */
+function intervals(rng: Rng, count: number, mode: MelodyMode, genre: Genre, a: number, approachLast = false): number[] {
+  const mags = [0, 1, 2, 3, 4, 7];
+  const w = mode === 'hook'
+    ? [genre === 'house' ? 0.26 : 0.18, 0.42, 0.22, 0.07 + 0.08 * a, 0.04 + 0.06 * a, (genre === 'house' || genre === 'electronic' ? 0.025 : 0.005) + 0.04 * a]
+    : [0.08, 0.5, 0.26, 0.09 + 0.06 * a, 0.04 + 0.04 * a, 0.01 * a];
+  const out = [0];
+  let prev = 0;
+  for (let i = 1; i < count; i++) {
+    const cur = out[i - 1];
+    let move: number;
+    if (Math.abs(prev) >= 3 && rng.chance(0.85 - 0.3 * a)) {
+      move = -Math.sign(prev) * pickW(rng, [1, 2], [0.75, 0.25]);
+    } else if (approachLast && i === count - 1) {
+      move = pickW(rng, [-1, 1, 0, -2, 2], [0.4, 0.3, 0.1, 0.1, 0.1]);
+    } else {
+      const m = pickW(rng, mags, w);
+      const pUp = cur > 2 ? 0.3 : cur < -2 ? 0.7 : 0.5;
+      move = m === 0 ? 0 : rng.chance(pUp) ? m : -m;
+    }
+    out.push(cur + move);
+    prev = move;
+  }
+  return out;
+}
+
+/** Per-cell onset positions and metric weights, computed once per cell. */
+const cellInfo = new WeakMap<boolean[], { idx: number[]; wts: number[] }>();
+function info(cell: boolean[], genre: Genre) {
+  let x = cellInfo.get(cell);
+  if (!x) {
+    const idx = cell.flatMap((on, i) => (on ? [i] : []));
+    const lens = lengths(cell);
+    x = { idx, wts: idx.map((s, j) => stepWeight(s, lens[j], genre)) };
+    cellInfo.set(cell, x);
+  }
+  return x;
+}
+
+// ---------------------------------------------------------------------------
+
+export class Melody {
+  readonly hook: Hook;
+  readonly score: number;
+  private readonly o: MelodyOptions;
+  private readonly allowed: number[];
+  private readonly n: number;
+  private readonly maxIdx: number;
+  private readonly semis: readonly number[];
+  private readonly cache = new Map<string, Phrase>();
+
+  constructor(rng: Rng, opts: MelodyOptions) {
+    this.o = opts;
+    this.allowed = melodicDegrees(opts.scale);
+    this.n = this.allowed.length;
+    this.maxIdx = this.n + 3;
+    this.semis = SCALES[opts.scale];
+    const contexts = opts.contexts.length ? opts.contexts : [[1, 1, 1, 1]];
+    const count = opts.candidates ?? (opts.mode === 'hook' ? 160 : 120);
+
+    // Two stages keep this fast: rate every candidate on one chord window, then
+    // re-rate the most promising ones on all the windows the track plays.
+    const quick = [contexts[0]];
+    const all: { hook: Hook; score: number }[] = [];
+    for (let i = 0; i < count; i++) {
+      const hook = this.candidate(rng.fork(1000 + i));
+      all.push({ hook, score: this.rate(hook, quick) });
+    }
+    all.sort((a, b) => b.score - a.score);
+    const pool = all.slice(0, 24);
+    if (contexts.length > 1) for (const p of pool) p.score = this.rate(p.hook, contexts);
+    // Probability-weighted choice: the best usually wins; adventure lets runners-up through.
+    const best = Math.max(...pool.map((p) => p.score));
+    const temp = 0.06 + 0.45 * opts.adventure;
+    const chosen = pickW(rng.fork(7), pool, pool.map((p) => Math.exp((p.score - best) / temp)));
+    this.hook = chosen.hook;
+    this.score = chosen.score;
+  }
+
+  /** The phrase (0 = statement, 1 = development) realised over four bars of chords. Cached. */
+  phrase(which: 0 | 1, chords: number[]): Phrase {
+    const key = `${which}:${chords.join(',')}`;
+    let p = this.cache.get(key);
+    if (!p) {
+      p = this.toDegrees(this.realize(this.hook, which, chords));
+      this.cache.set(key, p);
+    }
+    return p;
+  }
+
+  // ---- pitch helpers (k = index into the melodic scale) ----
+
+  private deg(k: number): number {
+    const n = this.n;
+    return Math.floor(k / n) * 7 + this.allowed[((k % n) + n) % n];
+  }
+
+  private kOf(degree: number): number {
+    const oct = Math.floor(degree / 7);
+    const i = this.allowed.indexOf(((degree % 7) + 7) % 7);
+    return oct * this.n + Math.max(0, i);
+  }
+
+  private semi(k: number): number {
+    const d = this.deg(k);
+    return Math.floor(d / 7) * 12 + this.semis[((d % 7) + 7) % 7];
+  }
+
+  /** How well a note fits a chord (1-based degree): chord tones 1, sevenths/ninths partial. */
+  private credit(k: number, chord: number): number {
+    const rel = ((((this.deg(k) % 7) - (chord - 1)) % 7) + 7) % 7;
+    if (rel === 0 || rel === 2 || rel === 4) return 1;
+    if (rel === 6) return this.o.sevenths ? 0.75 : 0.35;
+    if (rel === 1) return this.o.genre === 'house' ? 0.35 : 0.2;
+    return 0;
+  }
+
+  // ---- candidate generation ----
+
+  private candidate(rng: Rng): Hook {
+    const { genre, mode, density: d, adventure: a } = this.o;
+    let cellA: boolean[], cellB: boolean[];
+    if (mode === 'hook') {
+      const cells = CELLS[genre].map(toCell);
+      const target = 2.5 + d * 4.5;
+      const w = cells.map((c) => Math.exp(-Math.abs(onsets(c) - target) / 1.5));
+      cellA = pickW(rng, cells, w);
+      cellB = rng.chance(0.3) ? cellA : pickW(rng, cells, w);
+    } else {
+      cellA = walkCell(rng, genre, d);
+      cellB = walkCell(rng, genre, d);
+    }
+    // Cadence rhythm: the first half of the answer, then a held note.
+    const cellCad = cellB.map((on, i) => on && i <= 8);
+    if (onsets(cellCad) < 2) {
+      cellCad[0] = true;
+      cellCad[8] = true;
+    }
+    const plan: PlanName = mode === 'hook'
+      ? pickW(rng, Object.keys(PLAN_WEIGHTS[genre]) as PlanName[], Object.values(PLAN_WEIGHTS[genre]))
+      : 'statement';
+    const motif = intervals(rng, onsets(cellA), mode, genre, a);
+    const ncad = onsets(cellCad);
+    const rel = (xs: number[]) => xs.map((x) => x - xs[xs.length - 1]);
+    return {
+      seed: Math.floor(rng.next() * 2 ** 31),
+      plan,
+      cellA,
+      cellB,
+      cellCad,
+      motif,
+      response: intervals(rng, onsets(cellB), mode, genre, a),
+      response2: intervals(rng, onsets(cellB), mode, genre, a),
+      cadA: rel(intervals(rng, ncad, mode, genre, a, true)),
+      cadB: rel(intervals(rng, ncad, mode, genre, a, true)),
+      anchor: Math.round(this.maxIdx * 0.4) + rng.int(-2, 2),
+      respOffset: motif[motif.length - 1] + pickW(rng, [-1, 1, -2, 2, 0], [0.3, 0.3, 0.15, 0.15, 0.1]),
+      lift: pickW(rng, [2, 1, 3], [0.6, 0.25, 0.15]),
+    };
+  }
+
+  // ---- realisation over chords ----
+
+  /** Place an interval pattern near `nominal`, shifting it (shape intact) to best fit the chord. */
+  private place(rel: number[], cell: boolean[], nominal: number, chord: number, prevLast: number | null): number[] {
+    const { wts } = info(cell, this.o.genre);
+    let best: number[] = [];
+    let bestScore = -Infinity;
+    for (const shift of [0, -1, 1, -2, 2]) {
+      const ks = rel.map((r) => nominal + shift + r);
+      const lo = Math.min(...ks), hi = Math.max(...ks);
+      const outside = Math.max(0, -lo) + Math.max(0, hi - this.maxIdx);
+      let fit = 0, tw = 0;
+      ks.forEach((k, j) => {
+        fit += wts[j] * this.credit(k, chord);
+        tw += wts[j];
+      });
+      const jump = prevLast === null ? 0 : Math.max(0, Math.abs(ks[0] - prevLast) - 4);
+      const sc = fit / tw - 0.12 * Math.abs(shift) - 0.4 * outside - 0.1 * jump;
+      if (sc > bestScore) {
+        bestScore = sc;
+        best = ks;
+      }
+    }
+    return best.map((k) => Math.max(0, Math.min(this.maxIdx, k)));
+  }
+
+  /** Pick the closing note: tonic for a full cadence, else a stable open tone; chord tones preferred. */
+  private target(home: boolean, nominal: number, chord: number): number {
+    const prefs: Record<number, number> = home ? { 0: 1 } : { 4: 1, 2: 0.8, 1: 0.45 };
+    let best = this.kOf(0), bestScore = -Infinity;
+    for (let k = 0; k <= this.maxIdx; k++) {
+      const p = prefs[((this.deg(k) % 7) + 7) % 7];
+      if (p === undefined) continue;
+      const sc = p + 0.6 * this.credit(k, chord) - 0.15 * Math.abs(k - nominal);
+      if (sc > bestScore) {
+        bestScore = sc;
+        best = k;
+      }
+    }
+    return best;
+  }
+
+  /** Nudge strong-beat non-chord tones onto a neighbouring chord tone (less often with more adventure). */
+  private snap(ks: number[], cell: boolean[], chord: number, rng: Rng, keepLast: boolean) {
+    const { wts } = info(cell, this.o.genre);
+    for (let j = 0; j < ks.length - (keepLast ? 1 : 0); j++) {
+      if (wts[j] < 0.7 || this.credit(ks[j], chord) >= 0.75) continue;
+      if (rng.chance(this.o.adventure * 0.7)) continue;
+      for (const dlt of [-1, 1]) {
+        const k = ks[j] + dlt;
+        if (k < 0 || k > this.maxIdx || this.credit(k, chord) < 0.75) continue;
+        if (j > 0 && Math.abs(k - ks[j - 1]) > 4) continue;
+        if (j + 1 < ks.length && Math.abs(ks[j + 1] - k) > 4) continue;
+        ks[j] = k;
+        break;
+      }
+    }
+  }
+
+  /** k-indices (or null) for 64 steps. */
+  private realize(h: Hook, which: 0 | 1, chords: number[]): (number | null)[] {
+    const rng = new Rng(h.seed ^ (which * 7919) ^ (chords.reduce((a, c) => a * 8 + c, 1) * 104729));
+    const out: (number | null)[] = new Array(64).fill(null);
+    const lift = which === 1 ? h.lift : 0;
+    const base = h.anchor + lift;
+    let prevLast: number | null = null;
+    PLANS[h.plan].forEach((kind, bar) => {
+      const chord = chords[bar] ?? chords[0];
+      let cell: boolean[], ks: number[];
+      // In phrase B the last bar always resolves home; ostinato B varies its second bar.
+      const k2 = which === 1 && bar === 3 ? 'cad' : which === 1 && h.plan === 'ostinato' && bar === 1 ? 'r' : kind;
+      if (k2 === 'm' || k2 === 'mEnd') {
+        cell = h.cellA;
+        ks = this.place(h.motif, cell, base, chord, prevLast);
+      } else if (k2 === 'r' || k2 === 'rEnd') {
+        cell = h.cellB;
+        ks = this.place(which === 1 ? h.response2 : h.response, cell, base + h.respOffset, chord, prevLast);
+      } else {
+        cell = h.cellCad;
+        const tgt = this.target(which === 1, prevLast ?? base, chord);
+        ks = (which === 1 ? h.cadB : h.cadA).map((r) => Math.max(0, Math.min(this.maxIdx, tgt + r)));
+      }
+      const endsOpen = k2 === 'mEnd' || k2 === 'rEnd';
+      if (endsOpen) ks[ks.length - 1] = this.target(false, ks[ks.length - 1], chord);
+      this.snap(ks, cell, chord, rng, k2 === 'cad' || endsOpen);
+      let j = 0;
+      cell.forEach((on, s) => {
+        if (on) out[bar * 16 + s] = ks[j++];
+      });
+      prevLast = ks[ks.length - 1];
+    });
+    return out;
+  }
+
+  private toDegrees(p: (number | null)[]): Phrase {
+    return p.map((k) => (k === null ? null : this.deg(k)));
+  }
+
+  // ---- scoring ----
+
+  /** Score a hook over the given chord contexts. Higher is better; roughly 0–8. */
+  private rate(h: Hook, contexts: number[][]): number {
+    let fit = 0, shape = 0, n = 0;
+    for (const which of [0, 1] as const) {
+      contexts.forEach((ctx, ci) => {
+        const p = this.realize(h, which, ctx);
+        fit += this.chordFit(p, ctx);
+        // Shape barely depends on chords: rate it on the first context only.
+        if (ci === 0) shape += this.shapeScore(p, which);
+        n++;
+      });
+    }
+    const fitW = 3 * (1 - 0.4 * this.o.adventure);
+    return (fit / n) * fitW + shape / 2;
+  }
+
+  private notesOf(p: (number | null)[]): { s: number; k: number; len: number }[] {
+    const out: { s: number; k: number; len: number }[] = [];
+    p.forEach((k, s) => {
+      if (k !== null) out.push({ s, k, len: 0 });
+    });
+    out.forEach((x, i) => (x.len = Math.min(8, (out[i + 1]?.s ?? 64) - x.s)));
+    return out;
+  }
+
+  private chordFit(p: (number | null)[], chords: number[]): number {
+    let fit = 0, tw = 0;
+    for (const x of this.notesOf(p)) {
+      const w = stepWeight(x.s % 16, x.len, this.o.genre);
+      fit += w * this.credit(x.k, chords[Math.floor(x.s / 16)] ?? chords[0]);
+      tw += w;
+    }
+    return tw ? fit / tw : 0;
+  }
+
+  /** Context-free traits of a good line: steps over leaps, recovered leaps, a single climax, a comfortable range. */
+  private shapeScore(p: (number | null)[], which: 0 | 1): number {
+    const notes = this.notesOf(p);
+    if (notes.length < 3) return 0;
+    const semis = notes.map((x) => this.semi(x.k));
+    const moves = semis.slice(1).map((s, i) => s - semis[i]);
+    const kMoves = notes.slice(1).map((x, i) => x.k - notes[i].k);
+    const m = moves.length;
+    let sc = 0;
+
+    // Mostly stepwise (about two-thirds), some repeated notes, not too many.
+    const steps = kMoves.filter((d) => Math.abs(d) === 1).length / m;
+    const repeats = kMoves.filter((d) => d === 0).length / m;
+    sc += 1.4 * (1 - Math.min(1, Math.abs(steps - 0.55) * 2));
+    sc -= 1.2 * Math.max(0, repeats - (this.o.genre === 'house' ? 0.45 : 0.35));
+
+    // Leaps (a fourth or more) should be recovered by a step back the other way.
+    let unrecovered = 0, bad = 0;
+    for (let i = 0; i < m; i++) {
+      const a = Math.abs(moves[i]);
+      if (a >= 5 && a !== 12) {
+        const next = moves[i + 1];
+        if (next === undefined || Math.sign(next) === Math.sign(moves[i]) || Math.abs(next) > a) unrecovered++;
+      }
+      if (a === 6 || (a > 9 && a !== 12)) bad++; // tritones, awkward large leaps
+    }
+    sc -= 0.35 * unrecovered + 0.5 * bad;
+
+    // Range: about a fifth to just over an octave.
+    const span = Math.max(...semis) - Math.min(...semis);
+    sc += span < 5 ? -0.6 : span > 15 ? -0.4 * ((span - 15) / 3 + 1) : 0.5;
+
+    // One clear high point, not at the very start.
+    const top = Math.max(...semis);
+    const topBars = new Set(notes.filter((_, i) => semis[i] === top).map((x) => Math.floor(x.s / 16)));
+    const firstTop = notes.findIndex((_, i) => semis[i] === top) / notes.length;
+    sc += topBars.size <= 2 ? 0.4 : 0;
+    sc += firstTop > 0.15 ? 0.3 : 0;
+
+    // Enough different notes to be a tune; no long scale runs (they sound like exercises).
+    const distinct = new Set(semis).size;
+    sc += distinct >= 4 ? 0.4 : distinct === 3 ? 0 : -0.8;
+    let run = 1, longest = 1;
+    for (let i = 1; i < m; i++) {
+      run = Math.abs(kMoves[i]) === 1 && Math.sign(kMoves[i]) === Math.sign(kMoves[i - 1]) ? run + 1 : 1;
+      longest = Math.max(longest, run);
+    }
+    sc -= longest >= 4 ? 0.3 * (longest - 3) : 0;
+
+    // A clean ending: phrase B lands on the tonic, phrase A on a stable tone.
+    const last = notes[notes.length - 1];
+    const lastDeg = ((this.deg(last.k) % 7) + 7) % 7;
+    if (which === 1) sc += lastDeg === 0 ? 0.5 : -0.3;
+    else sc += lastDeg === 0 || lastDeg === 2 || lastDeg === 4 ? 0.3 : 0;
+    return sc;
+  }
+}
+
+/** Chord context of four bars, simulating the sequencer: a chord lasts `cb` bars, starting at `idx` with `left` bars to go. */
+export function chordWindow(prog: number[], idx: number, left: number, cb: number): number[] {
+  const out = [prog[idx]];
+  for (let i = 1; i < 4; i++) {
+    if (left <= 0) {
+      idx = (idx + 1) % prog.length;
+      left = cb;
+    }
+    out.push(prog[idx]);
+    left--;
+  }
+  return out;
+}
+
+/** The distinct four-bar chord windows a progression produces from a section start. */
+export function progressionWindows(prog: number[], cb: number, max = 4): number[][] {
+  const cycle = prog.length * cb;
+  const seen = new Set<string>();
+  const out: number[][] = [];
+  for (let start = 0; start < cycle && out.length < max; start += 4) {
+    const idx = Math.floor(start / cb) % prog.length;
+    const left = cb - (start % cb) - 1;
+    const w = chordWindow(prog, idx, left, cb);
+    const key = w.join(',');
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(w);
+    }
+  }
+  return out;
+}

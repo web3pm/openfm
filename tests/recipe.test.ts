@@ -78,6 +78,18 @@ describe('normalizeRecipe', () => {
     expect(r.layers.drums.style).toBe(base.layers.drums.style);
     expect(w.some((m) => m.includes('trap'))).toBe(true);
   });
+  it('keeps the optional melody fields only when given', () => {
+    const plain = normalizeRecipe({}, base);
+    expect(plain.layers.lead).not.toHaveProperty('melody');
+    expect(plain.layers.lead).not.toHaveProperty('adventure');
+    const w: string[] = [];
+    const r = normalizeRecipe({ layers: { lead: { melody: 'Hook', adventure: 3 } } }, base, w);
+    expect(r.layers.lead.melody).toBe('hook');
+    expect(r.layers.lead.adventure).toBe(1);
+    expect(normalizeRecipe({ layers: { lead: { melody: 'jazz' } } }, base, w).layers.lead.melody).toBe('auto');
+    expect(w.some((m) => m.includes('lead.melody'))).toBe(true);
+  });
+
   it('accepts bpm as an alias for tempo', () => {
     expect(normalizeRecipe({ bpm: 90 }, base).tempo).toBe(90);
   });

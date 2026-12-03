@@ -51,7 +51,7 @@ Reply with one JSON code block (```json … ```) containing the recipe. Use exac
     "pad":     { "level": 0-1, "timbre": "warm | glass | choir | saw | none" },
     "bass":    { "level": 0-1, "style": "sub | pulse | rolling | groove | none" },
     "arp":     { "level": 0-1, "pattern": "up | down | updown | random | pulse | chords", "rate": "1/4 | 1/8 | 1/16", "timbre": "pluck | bell | soft | mallet" },
-    "lead":    { "level": 0-1, "timbre": "keys | bell | flute | mallet | none" },
+    "lead":    { "level": 0-1, "timbre": "keys | bell | flute | mallet | none", "melody": "auto | hook | walk", "adventure": 0-1 },
     "drums":   { "level": 0-1, "style": "none | minimal | four | deep | breaks | lofi | halftime" },
     "texture": { "level": 0-1, "type": "none | rain | vinyl | ocean | wind | fire" }
   }
@@ -65,6 +65,7 @@ Reply with one JSON code block (```json … ```) containing the recipe. Use exac
 - `chordBars`: bars per chord. 1 = lively, 2 = typical, 4 = slow and spacious.
 - `brightness`: filter openness. 0.1–0.3 dark and warm (sleep), 0.4–0.6 neutral, 0.7–0.9 bright and crisp.
 - `density`: how busy the arp, lead and drums are.
+- Lead `melody` and `adventure` are optional; leave them out unless the vibe asks. The player writes its own melody, fitted to the chords. `hook` is a repeating, catchy riff (the default for house, electronic and lo-fi), and `walk` is a freer, flowing line (the default for ambient, cinematic and calm moods). `adventure` is how often a less conventional melody is chosen: 0.1 is safe and familiar, 0.25 is the usual amount, and 0.6 or more is quirky.
 - `space`: reverb size and mix. 0.2 is dry and close, 0.9 is cavernous.
 - `swing`: 0 is straight. 0.15–0.3 gives a lo-fi or hip-hop shuffle.
 - `neural.rate`: optional exact Hz inside the band (it is snapped to the nearest tempo multiple). Omit it to use the band's default.

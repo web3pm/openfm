@@ -80,6 +80,7 @@ src/
   audio/
     engine.ts       AudioContext, master bus (compressor + limiter), worker clock, crossfades, offline render
     form.ts         Song-form planner: sections, energy curve, fills, builds and drops
+    melody.ts       Melody composer: rhythm-cell library, candidate hooks, scoring, chord fitting
     session.ts      One track: sequencer following the form, effects (convolution reverb, ping-pong delay), neural AM
     instruments.ts  Synth voices: pads, bass, pluck/FM-bell/mallet arps, FM keys, flute, drum kit with congas, risers, noise textures
     theory.ts       Scales, diatonic chords, voice leading, progressions
@@ -100,7 +101,18 @@ prompts/            The track-recipe prompt (single source of truth)
   - **Steady** (Focus, Deep Work): the beat never stops, there are no risers or crashes, and lifts are gentle so nothing grabs your attention.
   - **Calm** (Relax, Meditate, Sleep): slow swells with no drums.
 
-  Fills announce section changes, and chords restart on phrase boundaries. Melodies are 4-bar call-and-answer phrases with a second phrase that develops the first. Energy per section drives filter brightness and density.
+  Fills announce section changes, and chords restart on phrase boundaries. Energy per section drives filter brightness and density.
+- **Melodies** (`src/audio/melody.ts`) use generate-and-score. Each track generates about 160 candidate hooks, realises each one over the chord windows the track will play, and scores it:
+  - chord tones on strong beats
+  - mostly stepwise motion, with leaps recovered
+  - one clear high point and a comfortable range
+  - an ending on a stable note, where the second phrase resolves home
+
+  One candidate is then picked by weighted chance, so the best usually wins and `adventure` lets a quirkier one through now and then. The hook is re-fitted to each four bars of chords as they come.
+  - **`hook` mode** (house, electronic, lo-fi) builds riffs from a curated, genre-specific library of rhythm cells, with plans such as call and answer, say it twice, two-bar riff and ostinato.
+  - **`walk` mode** (ambient, cinematic, calm moods) keeps freer per-step rhythms but uses the same chord-aware scoring.
+
+  Composing takes a few milliseconds.
 - **Scheduling.** A 16th-note sequencer schedules notes 1.5 s ahead from a Web Worker clock, which isn't throttled in background tabs. Auto-advance starts the next track 12 s before the outro ends and crossfades over 10 s.
 - **Background play.** Audio is routed through an `<audio>` element, so OS media keys, lock-screen controls and mobile background playback work.
 
@@ -110,7 +122,7 @@ prompts/            The track-recipe prompt (single source of truth)
 npm test
 ```
 
-Runs the unit tests for recipe parsing, normalization, theory and presets.
+Runs the unit tests for recipe parsing, normalization, theory, presets, song form and melody.
 
 ```bash
 npm run build && npm run smoke

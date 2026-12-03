@@ -4,8 +4,9 @@ import {
   arpNote, bassNote, drum, impact, leadNote, makeImpulse, padNote, riser, startTexture, textureEvent,
   type DrumHit, type SharedBuffers,
 } from './instruments';
+import { Melody, chordWindow, progressionWindows, type MelodyMode, type Phrase } from './melody';
 import { Rng } from './rng';
-import { chordOnDegree, degreeToMidi, melodicDegrees, midiToFreq, noteIndex, voiceLead } from './theory';
+import { chordOnDegree, degreeToMidi, midiToFreq, noteIndex, voiceLead } from './theory';
 
 type Pattern = Partial<Record<DrumHit, string>>;
 
@@ -129,7 +130,9 @@ export class Session {
   private chordTones: number[] = [];
   private arpIdx = 0;
   private arpDir = 1;
-  private readonly phrases: [(number | null)[], (number | null)[]];
+  /** The lead's melody (null when the recipe has no lead), and the 4-bar phrase currently playing. */
+  readonly melody: Melody | null;
+  private phrase: Phrase | null = null;
   private readonly groove: { onsets: boolean[]; offsets: number[] };
   private readonly stab: string;
 
@@ -150,7 +153,7 @@ export class Session {
     this.form = planForm(recipe, trackBars(recipe, base.fork(5)));
     this.section = this.form.sections[0];
     this.drumSet = buildDrumSet(recipe.layers.drums.style);
-    this.phrases = this.makePhrases();
+    this.melody = this.makeMelody();
     this.groove = this.makeGroove();
     this.stab = this.rng.pick(STAB_RHYTHMS);
     this.stepDur = 60 / recipe.tempo / 4;
@@ -512,12 +515,17 @@ export class Session {
 
     // ---- lead: 4-bar phrases aligned to the section ----
     if (this.active.lead && r.layers.lead.timbre !== 'none') {
-      const phrase = this.phrases[sec.phrase];
+      // Pick up the phrase for the next four bars at each phrase start, fitted to the chords that will play.
+      if (this.melody && (!this.phrase || (s16 === 0 && barInSection % 4 === 0))) {
+        const cb = r.chordBars * (sec.slowHarmony ? 2 : 1);
+        this.phrase = this.melody.phrase(sec.phrase, chordWindow(this.progression, Math.max(0, this.chordIdx), this.barsToChord, cb));
+      }
+      const phrase = this.phrase ?? [];
       const pos = (barInSection % 4) * 16 + s16;
-      const deg = phrase[pos];
+      const deg = phrase[pos] ?? null;
       if (deg !== null) {
         let len = 1;
-        while (len < 8 && phrase[(pos + len) % 64] === null) len++;
+        while (len < 8 && (phrase[(pos + len) % 64] ?? null) === null) len++;
         const base = r.genre === 'house' ? this.rootMidi + 12 : this.rootMidi + 24;
         leadNote(this.ctx, this.layerGain.lead, midiToFreq(degreeToMidi(base, r.scale, deg)), t, len * this.stepDur, r.layers.lead.timbre, bright, this.melodyRng.range(0.8, 1), this.buffers);
       }
@@ -640,74 +648,34 @@ export class Session {
   }
 
   /**
-   * Two related 4-bar melodies. Phrase 0 is a call (bars 1–2) and an answer
-   * (bar 3 repeats bar 1, bar 4 resolves to a stable tone). Phrase 1 develops
-   * it: the same rhythm a third higher, with a new ending. Repetition with
-   * purpose is what makes a melody memorable instead of random.
+   * Compose the lead melody: many candidate hooks, scored over the chord
+   * windows this track will actually play, one picked by weighted chance.
    */
-  private makePhrases(): [(number | null)[], (number | null)[]] {
-    const rng = this.melodyRng.fork(3);
-    const allowed = melodicDegrees(this.r.scale);
-    const n = allowed.length;
-    const house = this.r.genre === 'house';
-    const d = this.r.density;
-    const toIdx = (deg: number) => {
-      const oct = Math.floor(deg / 7);
-      const i = allowed.indexOf(((deg % 7) + 7) % 7);
-      return oct * n + Math.max(0, i);
+  private makeMelody(): Melody | null {
+    const r = this.r;
+    if (r.layers.lead.timbre === 'none' || r.layers.lead.level <= 0.01) return null;
+    const style = r.layers.lead.melody ?? 'auto';
+    const mode: MelodyMode = style !== 'auto' ? style
+      : (r.genre === 'house' || r.genre === 'electronic' || r.genre === 'lofi') && this.form.cls !== 'calm' ? 'hook' : 'walk';
+    const defaults: Record<Recipe['mood'], number> = {
+      focus: 0.15, 'deep-work': 0.15, creative: 0.45, relax: 0.2, meditate: 0.1, sleep: 0.1, energize: 0.25,
     };
-    const fromIdx = (k: number) => Math.floor(k / n) * 7 + allowed[((k % n) + n) % n];
-    const maxIdx = n + 3;
-    const clampIdx = (k: number) => Math.max(0, Math.min(maxIdx, k));
-
-    const rhythm = (): boolean[] => {
-      const out = new Array<boolean>(16).fill(false);
-      let last = -3;
-      for (let i = 0; i < 16; i++) {
-        const p = house
-          ? (i % 4 === 2 ? 0.55 : i % 4 === 0 ? 0.3 : i % 2 === 1 ? 0.12 + d * 0.15 : 0.15)
-          : (i % 8 === 0 ? 0.3 + d * 0.4 : i % 4 === 0 ? 0.1 + d * 0.3 : i % 2 === 0 ? d * 0.15 : d * 0.03);
-        if (i - last >= 2 && rng.chance(p)) {
-          out[i] = true;
-          last = i;
-        }
+    const contexts: number[][] = [];
+    const secs = this.form.sections.filter((s) => s.layers.lead);
+    for (const prog of [this.mainProg, this.altProg]) {
+      for (const slow of [false, true]) {
+        const used = secs.some((s) => (s.altHarmony ? this.altProg : this.mainProg) === prog && s.slowHarmony === slow);
+        if (used) contexts.push(...progressionWindows(prog, r.chordBars * (slow ? 2 : 1)));
       }
-      if (!out.some(Boolean)) out[house ? 2 : 0] = true;
-      return out;
-    };
-    const moves = house ? [-2, -1, 0, 0, 1, 2, 3] : [-2, -1, -1, 0, 1, 1, 2];
-    const walkBar = (r: boolean[], startIdx: number): { notes: (number | null)[]; endIdx: number } => {
-      let k = startIdx;
-      const notes = r.map((on) => {
-        if (!on) return null;
-        k = clampIdx(k + rng.pick(moves));
-        return k;
-      });
-      return { notes, endIdx: k };
-    };
-    const resolve = (bar: (number | null)[]) => {
-      // Last note of the phrase lands on the tonic or fifth nearest to where it was.
-      const lastI = bar.map((x, i) => (x === null ? -1 : i)).filter((i) => i >= 0).pop();
-      if (lastI === undefined) return bar;
-      const cur = bar[lastI]!;
-      const targets = [toIdx(0), toIdx(4), toIdx(7)].filter((x) => x <= maxIdx);
-      bar[lastI] = targets.reduce((a, b) => (Math.abs(b - cur) < Math.abs(a - cur) ? b : a));
-      return bar;
-    };
-
-    const start = toIdx(house ? 4 : 2);
-    const r1 = rhythm(), r2 = rhythm();
-    const b1 = walkBar(r1, start);
-    const b2 = walkBar(r2, b1.endIdx);
-    const b4 = resolve(walkBar(r2, b1.endIdx).notes);
-    const phraseA = [...b1.notes, ...b2.notes, ...b1.notes, ...b4];
-
-    const up = (bar: (number | null)[]) => bar.map((k) => (k === null ? null : clampIdx(k + 2)));
-    const c2 = walkBar(r2, clampIdx(b1.endIdx + 2));
-    const c4 = resolve(walkBar(r2, clampIdx(b1.endIdx + 1)).notes);
-    const phraseB = [...up(b1.notes), ...c2.notes, ...up(b1.notes), ...c4];
-
-    const toDeg = (p: (number | null)[]) => p.map((k) => (k === null ? null : fromIdx(k)));
-    return [toDeg(phraseA), toDeg(phraseB)];
+    }
+    return new Melody(this.melodyRng.fork(3), {
+      scale: r.scale,
+      genre: r.genre,
+      mode,
+      density: r.density,
+      adventure: r.layers.lead.adventure ?? defaults[r.mood],
+      sevenths: r.genre === 'house',
+      contexts: contexts.length ? contexts : progressionWindows(this.mainProg, r.chordBars),
+    });
   }
 }

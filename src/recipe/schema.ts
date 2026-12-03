@@ -31,6 +31,8 @@ export const ARP_PATTERNS = ['up', 'down', 'updown', 'random', 'pulse', 'chords'
 export const ARP_RATES = ['1/4', '1/8', '1/16'] as const;
 export const ARP_TIMBRES = ['pluck', 'bell', 'soft', 'mallet'] as const;
 export const LEAD_TIMBRES = ['keys', 'bell', 'flute', 'mallet', 'none'] as const;
+/** Melody generation: `hook` = repeating riffs from a curated rhythm library, `walk` = freer chord-aware lines, `auto` = by genre and mood. */
+export const MELODY_STYLES = ['auto', 'hook', 'walk'] as const;
 export const DRUM_STYLES = ['none', 'minimal', 'four', 'deep', 'breaks', 'lofi', 'halftime'] as const;
 export const TEXTURES = ['none', 'rain', 'vinyl', 'ocean', 'wind', 'fire'] as const;
 
@@ -40,6 +42,7 @@ export type ArpPattern = (typeof ARP_PATTERNS)[number];
 export type ArpRate = (typeof ARP_RATES)[number];
 export type ArpTimbre = (typeof ARP_TIMBRES)[number];
 export type LeadTimbre = (typeof LEAD_TIMBRES)[number];
+export type MelodyStyle = (typeof MELODY_STYLES)[number];
 export type DrumStyle = (typeof DRUM_STYLES)[number];
 export type Texture = (typeof TEXTURES)[number];
 
@@ -81,7 +84,14 @@ export interface Recipe {
     pad: { level: number; timbre: PadTimbre };
     bass: { level: number; style: BassStyle };
     arp: { level: number; pattern: ArpPattern; rate: ArpRate; timbre: ArpTimbre };
-    lead: { level: number; timbre: LeadTimbre };
+    lead: {
+      level: number;
+      timbre: LeadTimbre;
+      /** Optional: how the melody is written (default `auto`). */
+      melody?: MelodyStyle;
+      /** Optional 0–1: how often an unconventional melody wins over the most conventional one (default by mood). */
+      adventure?: number;
+    };
     drums: { level: number; style: DrumStyle };
     texture: { level: number; type: Texture };
   };
@@ -118,6 +128,17 @@ function obj(v: unknown): Record<string, unknown> {
 
 function str(v: unknown, fallback: string, max = 120): string {
   return typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : fallback;
+}
+
+/** The optional melody fields: kept only when given (here or in the base), so plain recipes stay plain. */
+function optionalMelody(ll: Record<string, unknown>, base: Recipe, warn: (m: string) => void): Pick<Recipe['layers']['lead'], 'melody' | 'adventure'> {
+  const out: Pick<Recipe['layers']['lead'], 'melody' | 'adventure'> = {};
+  const bm = base.layers.lead.melody, ba = base.layers.lead.adventure;
+  if (ll.melody !== undefined) out.melody = oneOf(ll.melody, MELODY_STYLES, bm ?? 'auto', warn, 'lead.melody');
+  else if (bm !== undefined) out.melody = bm;
+  if (ll.adventure !== undefined) out.adventure = num(ll.adventure, ba ?? 0.25, 0, 1);
+  else if (ba !== undefined) out.adventure = ba;
+  return out;
 }
 
 /**
@@ -192,7 +213,11 @@ export function normalizeRecipe(input: unknown, base: Recipe, warnings: string[]
         rate: oneOf(la.rate, ARP_RATES, base.layers.arp.rate, warn, 'arp.rate'),
         timbre: oneOf(la.timbre, ARP_TIMBRES, base.layers.arp.timbre, warn, 'arp.timbre'),
       },
-      lead: { level: num(ll.level, base.layers.lead.level, 0, 1), timbre: oneOf(ll.timbre, LEAD_TIMBRES, base.layers.lead.timbre, warn, 'lead.timbre') },
+      lead: {
+        level: num(ll.level, base.layers.lead.level, 0, 1),
+        timbre: oneOf(ll.timbre, LEAD_TIMBRES, base.layers.lead.timbre, warn, 'lead.timbre'),
+        ...optionalMelody(ll, base, warn),
+      },
       drums: { level: num(ld.level, base.layers.drums.level, 0, 1), style: oneOf(ld.style, DRUM_STYLES, base.layers.drums.style, warn, 'drums.style') },
       texture: { level: num(lt.level, base.layers.texture.level, 0, 1), type: oneOf(lt.type, TEXTURES, base.layers.texture.type, warn, 'texture.type') },
     },
