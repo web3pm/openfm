@@ -112,7 +112,7 @@ prompts/            The track-recipe prompt (single source of truth)
   - **Attention budget.** How catchy the melody may be depends on the mood. Varied, changing pitch lines disrupt reading and memory work (the changing-state effect), so Focus and Deep Work get repetitive, few-note characters, a quieter lead and no new development material after the first few minutes (only the planned peak variation in later lifts). Energize gets the catchiest hook.
 - **Harmony** (`src/audio/harmony.ts`). Chords are planned as pitch content, not just scale degrees. Each track gets:
   - colour that suits the genre: sevenths and ninths in house and lo-fi, sus2 and add9 tonics in ambient and cinematic;
-  - a reharmonised progression with one borrowed chord (♭VI, ♭VII or iv in major; V, IV or ♭II in minor) for breakdowns and late sections. A single surprising chord inside a predictable loop is where the pleasure is (Cheung et al. 2019);
+  - a reharmonised progression with one borrowed chord (♭VII, ♭III, II or III in major; IV or ♭II in minor) for breakdowns and late sections. A single surprising chord inside a predictable loop is where the pleasure is (Cheung et al. 2019). Substitutes that flatten a note of the chord they replace (vi → ♭VI, IV → iv) are left out, as are modal swaps that flatten the mode's colour note (♭VI in dorian, IV in lydian): they are heard as the whole track sagging a half step and snapping back;
   - inversions where they turn a leaping bass into a stepwise one;
   - tonic pedals under some lifts, a turnaround (the dominant of what comes next) into each drop and return, and an ending on the tonic (sometimes with a Picardy third);
   - chord changes pushed a 16th early in house, lo-fi and electronic;
