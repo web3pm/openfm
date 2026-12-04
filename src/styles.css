@@ -41,6 +41,11 @@ code, kbd { font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; fo
 .aurora span:nth-child(1) { background: #4338ca; top: -25vmax; left: -15vmax; }
 .aurora span:nth-child(2) { background: #0e7490; bottom: -30vmax; right: -20vmax; animation-duration: 46s; }
 .aurora span:nth-child(3) { background: #7e22ce; top: 30%; left: 45%; width: 40vmax; height: 40vmax; opacity: 0.12; animation-duration: 54s; }
+/* A little parallax with the pointer (set from JS as --mx/--my in -1…1), on top of the slow drift. */
+.aurora span:nth-child(1) { translate: calc(var(--mx, 0) * 2.2vmax) calc(var(--my, 0) * 2.2vmax); }
+.aurora span:nth-child(2) { translate: calc(var(--mx, 0) * -1.6vmax) calc(var(--my, 0) * -1.6vmax); }
+.aurora span:nth-child(3) { translate: calc(var(--mx, 0) * 3.4vmax) calc(var(--my, 0) * 3.4vmax); }
+.aurora span:nth-child(4) { animation: none; width: 34vmax; height: 34vmax; left: calc(50% - 17vmax); top: calc(50% - 17vmax); background: #a5b4fc; filter: blur(110px); opacity: calc(var(--mp, 0) * 0.07); translate: calc(var(--mx, 0) * 50vw) calc(var(--my, 0) * 50vh); }
 @keyframes drift { to { transform: translate(8vmax, 6vmax) scale(1.15); } }
 
 /* -------------------------------------------------------------- topbar --- */
@@ -77,7 +82,6 @@ code, kbd { font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; fo
 /* ---------------------------------------------------------------- home --- */
 .home { position: relative; z-index: 1; max-width: 1180px; margin: 0 auto; padding: 12px clamp(18px, 4vw, 48px) 140px; }
 .hero { padding: clamp(24px, 6vh, 64px) 0 32px; max-width: 720px; }
-.eyebrow { text-transform: uppercase; letter-spacing: 0.14em; font-size: 12px; font-weight: 650; color: var(--accent-2); margin: 0 0 14px; }
 .hero h1 { font-size: clamp(36px, 6vw, 60px); line-height: 1.02; letter-spacing: -0.035em; margin: 0 0 16px; font-weight: 750; }
 .hero .sub { font-size: clamp(16px, 1.6vw, 18px); line-height: 1.55; color: var(--muted); margin: 0; }
 
@@ -121,7 +125,6 @@ code, kbd { font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; fo
 
 .styles-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0 0 18px; }
 .styles-label { font-size: 12px; text-transform: uppercase; letter-spacing: 0.12em; font-weight: 650; color: var(--muted); }
-.styles-hint { font-size: 13px; color: var(--faint); }
 .styles-row .chips button { height: 34px; }
 
 /* -------------------------------------------------------------- player --- */
@@ -232,6 +235,24 @@ textarea:focus, input[type='text']:focus, input[type='password']:focus { outline
 .examples button:hover { color: var(--text); border-color: var(--border-2); }
 .steps { padding-left: 20px; line-height: 1.7; color: var(--muted); font-size: 14px; }
 .steps b { color: var(--text); }
+.actions.tight { margin-top: 10px; }
+.flow { list-style: none; counter-reset: flow; margin: 0; padding: 0; display: grid; gap: 22px; }
+.flow > li { counter-increment: flow; position: relative; padding-left: 40px; }
+.flow > li::before { content: counter(flow); position: absolute; left: 0; top: -2px; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; font-weight: 700; background: var(--surface-2); color: var(--text); }
+.flow-title { display: block; font-size: 15px; font-weight: 650; color: var(--text); margin-bottom: 8px; }
+.flow-note { display: block; color: var(--muted); font-size: 13.5px; margin: -4px 0 0; }
+#create-dialog:not(.keyed) .has-key, #create-dialog.keyed .no-key { display: none; }
+.lede { font-size: 15px; line-height: 1.6; margin: 4px 0 0; }
+.install-title { font-size: 13px; font-weight: 650; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 26px 0 10px; }
+.install { margin: 0; display: grid; grid-template-columns: 110px 1fr; gap: 12px 16px; font-size: 14px; line-height: 1.55; }
+.install dt { font-weight: 650; color: var(--text); }
+.install dd { margin: 0; color: var(--muted); }
+@media (max-width: 520px) { .install { grid-template-columns: 1fr; gap: 2px; } .install dd { margin-bottom: 12px; } }
+.tabs button { white-space: nowrap; }
+.site-footer { margin: 48px 0 8px; display: flex; justify-content: center; }
+.site-footer a { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13.5px; text-decoration: none; padding: 8px 14px; border-radius: 999px; border: 1px solid var(--border); transition: color 0.2s, border-color 0.2s; }
+.site-footer a:hover { color: var(--text); border-color: var(--border-2); }
+.site-footer svg { width: 16px; height: 16px; fill: currentColor; stroke: none; }
 .settings-body section { padding: 6px 0 18px; border-bottom: 1px solid var(--border); }
 .settings-body section:last-child { border: 0; }
 .settings-body h3 { font-size: 15px; margin: 14px 0 4px; display: flex; align-items: center; gap: 8px; }
@@ -265,7 +286,6 @@ textarea:focus, input[type='text']:focus, input[type='password']:focus { outline
   .mood h3 { font-size: 18px; margin-top: 16px; }
   .mood p { font-size: 12.5px; }
   .mood .band { top: 16px; right: 14px; font-size: 11px; }
-  .mood .bname { display: none; }
   .transport .pill span { display: none; }
   .transport .pill { min-width: 44px; padding: 0 12px; }
   #timer-btn span { display: inline; }
