@@ -52,7 +52,7 @@ Reply with **only** one JSON code block (```json … ```), no other text. Use ex
 ### Field guide
 
 - `seed`: any integer up to 2147483647. Choose a random-looking one.
-- `progression`: 2–8 scale degrees (1–7), one chord each, looping. 4 chords is typical. Static, hypnotic progressions (e.g. `[1, 1, 4, 4]`, `[1, 2, 1, 2]`) suit meditation and sleep.
+- `progression`: 2–8 scale degrees (1–7), one chord each, looping. 4 chords is typical. Favour loops that are common and feel good: in major `[6, 4, 1, 5]`, `[1, 5, 6, 4]`, `[1, 6, 4, 5]`; in minor `[1, 6, 3, 7]`, `[1, 6, 7, 7]`, `[1, 7, 6, 6]`; in dorian `[1, 3, 7, 4]`, `[1, 7, 4, 4]`; in mixolydian `[1, 7, 4, 4]`; in lydian `[1, 2, 5, 5]`; for lo-fi, `[1, 6, 2, 5]` or `[2, 5, 1, 1]`. Static, two-chord vamps (e.g. `[1, 1, 4, 4]`, or `[1, 1, 2, 2]` in lydian or phrygian) suit meditation and sleep. Avoid degrees that are diminished in the chosen scale (7 in major, 2 in minor, 6 in dorian, 4 in lydian, 3 in mixolydian, 5 in phrygian).
 - `chordBars`: bars per chord. 1 = lively, 2 = typical, 4 = slow and spacious.
 - `brightness`: filter openness. 0.1–0.3 dark and warm (sleep), 0.4–0.6 neutral, 0.7–0.9 bright and crisp.
 - `density`: how busy the arp, lead and drums are.
