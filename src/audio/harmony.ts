@@ -1,17 +1,19 @@
 import type { Recipe } from '../recipe/schema';
 import type { Form } from './form';
 import { Rng } from './rng';
-import { QUALITY, chordKey, diatonicChord, isMinorish, makeChord, withNinth, type Chord } from './theory';
+import { QUALITY, SCALES, chordKey, diatonicChord, isMinorish, makeChord, withNinth, type Chord } from './theory';
 
 /**
  * Harmony planner. Turns the recipe's progression into explicit chords with
  * colour (sevenths, ninths, sus), then plans everything a producer would add
  * on top of a loop:
  *
- * - a reharmonised version with borrowed chords (♭VI, ♭VII, iv in major; V,
- *   IV, ♭II in minor) for breakdowns and late sections. Inside a repetitive,
- *   predictable loop, one surprising chord is where the pleasure is
- *   (Cheung et al. 2019);
+ * - a reharmonised version with a borrowed chord (♭VII, ♭III, II, III in
+ *   major; IV, ♭II in minor) for breakdowns and late sections. Inside a
+ *   repetitive, predictable loop, one surprising chord is where the pleasure
+ *   is (Cheung et al. 2019). Substitutes that would flatten a note of the
+ *   chord they replace (vi → ♭VI, IV → iv) are left out: they are heard as
+ *   the track sagging a half step and snapping back, not as colour;
  * - inversions where they turn a leaping bass into a stepwise one;
  * - tonic pedals, turnarounds (V of the next section's first chord) and an
  *   ending that comes home to the tonic (with a Picardy third, sometimes);
@@ -36,6 +38,8 @@ export interface HarmonyPlan {
   peak(c: Chord): Chord;
   /** The dominant seventh of a chord (secondary dominant / turnaround). */
   dominantOf(c: Chord): Chord;
+  /** Pitch classes of the key. */
+  key: Set<number>;
 }
 
 export interface HarmonyTimeline {
@@ -56,50 +60,119 @@ function chordSize(r: Recipe, rng: Rng): (idx: number) => number {
   return () => 3;
 }
 
-/** Ambient and cinematic colour: a sus2 or add9 tonic instead of a plain triad. */
+/** Ambient and cinematic colour: a sus2 or add9 tonic instead of a plain triad (sus2 only with the key's own 2nd). */
 function colourTonic(c: Chord, r: Recipe, rng: Rng): Chord {
   if (c.degree !== 1 || c.tones.length > 3 || (r.genre !== 'ambient' && r.genre !== 'cinematic')) return c;
   const x = rng.next();
-  if (x < 0.3) return { ...c, tones: [0, 2, 7], name: c.name + 'sus2' };
+  if (x < 0.3 && keyPcs(r.scale).has(2)) return { ...c, tones: [0, 2, 7], name: c.name + 'sus2' };
   if (x < 0.6) return withNinth(c, r.scale);
   return c;
 }
 
-/**
- * Diminished triads that a mode puts on a strong chord (lydian #iv°, dorian
- * vi°, phrygian v°, mixolydian iii°) sound sour when looped, so they are
- * swapped for the chord pop and film music borrow there instead. vii° and ii°
- * keep their function and stay.
- */
-function tame(c: Chord, r: Recipe, size: number): Chord {
-  if (c.tones[1] !== 3 || c.tones[2] !== 6) return c;
-  const s7 = size >= 4;
-  if (r.scale === 'lydian' && c.degree === 4) return makeChord(5, s7 ? [...QUALITY.maj7] : [...QUALITY.maj], 4, 'IV');
-  if (r.scale === 'dorian' && c.degree === 6) return makeChord(8, s7 ? [...QUALITY.maj7] : [...QUALITY.maj], 6, '♭VI');
-  if (r.scale === 'phrygian' && c.degree === 5) return makeChord(7, s7 ? [...QUALITY.min7] : [...QUALITY.min], 5, 'v');
-  if (r.scale === 'mixolydian' && c.degree === 3) return makeChord(4, s7 ? [...QUALITY.min7] : [...QUALITY.min], 3, 'iii');
-  return c;
+/** Pitch classes of the key (harmonic minor also keeps the natural minor's ♭7). */
+function keyPcs(scale: Recipe['scale']): Set<number> {
+  const k = new Set<number>(SCALES[scale]);
+  if (scale === 'harmonicMinor') k.add(10);
+  return k;
 }
 
-/** Borrowed substitutes for a chord, by mode family. */
-function substitutes(c: Chord, r: Recipe, size: number): Chord[] {
-  const seventh = size >= 4;
+const pcs = (c: Chord) => new Set(c.tones.map((t) => (c.root + t) % 12));
+const isDim = (c: Chord) => c.tones[1] === 3 && c.tones[2] === 6;
+
+/**
+ * Would hearing `to` where `from` was expected sound like the music sagging
+ * a half step (and snapping back when `from` returns)? That happens when a
+ * note of `from` is replaced by the out-of-key note a semitone below it (vi →
+ * ♭VI: A→A♭, E→E♭; IV → iv: A→A♭), or when the chord keeps its root and
+ * changes quality, or slides its root by a semitone, onto a chord with notes
+ * from outside the key. Out-of-key chords that do none of that (IV → ♭VII,
+ * vi → II) are fresh colour instead of a dip; moves inside the key never dip.
+ */
+export function dips(from: Chord, to: Chord, key: Set<number>): boolean {
+  const a = pcs(from), b = pcs(to);
+  if ([...b].every((p) => key.has(p))) return false; // moves inside the key are ordinary harmony
+  if (to.root === from.root) return chordKey(to) !== chordKey(from);
+  const d = (to.root - from.root + 12) % 12;
+  if (d === 1 || d === 11) return true;
+  for (const p of a) {
+    const below = (p + 11) % 12;
+    if (!b.has(p) && b.has(below) && !key.has(below)) return true;
+  }
+  return false;
+}
+
+/** The root moves down (by a semitone to a fourth): with a flattened voice on top, the music sinks. */
+const falls = (from: Chord, to: Chord) => { const d = (from.root - to.root + 12) % 12; return d >= 1 && d <= 5; };
+
+/**
+ * Diminished triads that a mode puts on a strong chord (lydian #iv°, dorian
+ * vi°, phrygian v°, mixolydian iii°) sound sour when looped. Each is swapped
+ * for an in-key neighbour that shares two of its notes (lydian II, dorian IV,
+ * phrygian ♭III, mixolydian v). Not a borrowed chord: a ♭VI in dorian or a
+ * IV in lydian flattens the mode's own colour note (A, F#) every time round
+ * the loop, which is heard as the whole track sagging a half step. vii° and
+ * ii° keep their function and stay.
+ */
+function tame(c: Chord, r: Recipe, size: number): Chord {
+  if (!isDim(c)) return c;
+  const to: Partial<Record<Recipe['scale'], [number, number]>> = { lydian: [4, 2], dorian: [6, 4], phrygian: [5, 3], mixolydian: [3, 5] };
+  const t = to[r.scale];
+  return t && c.degree === t[0] ? diatonicChord(r.scale, t[1], size) : c;
+}
+
+/** Colour chords from outside the key, by mode family: [root, triad, seventh, degree, name]. */
+const BORROW: Record<'major' | 'minor', [number, readonly number[], readonly number[], number, string][]> = {
+  major: [
+    [10, QUALITY.maj, QUALITY.dom7, 7, '♭VII'],
+    [3, QUALITY.maj, QUALITY.maj7, 3, '♭III'],
+    [8, QUALITY.maj, QUALITY.maj7, 6, '♭VI'],
+    [5, QUALITY.min, QUALITY.min7, 4, 'iv'],
+    [2, QUALITY.maj, QUALITY.dom7, 2, 'II'],
+    [4, QUALITY.maj, QUALITY.dom7, 3, 'III'],
+  ],
+  minor: [
+    [7, QUALITY.maj, QUALITY.dom7, 5, 'V'],
+    [5, QUALITY.maj, QUALITY.dom7, 4, 'IV'],
+    [1, QUALITY.maj, QUALITY.maj7, 2, '♭II'],
+    [2, QUALITY.min, QUALITY.min7, 2, 'ii'],
+  ],
+};
+
+/**
+ * Substitutes for chord i of a progression: chords from outside the key
+ * (or, failing that, from inside it) that bring new colour without dipping
+ * (see `dips`) and without repeating or re-rooting a neighbour.
+ */
+function substitutes(main: Chord[], i: number, r: Recipe, size: number): Chord[] {
+  const c = main[i];
+  if (c.degree === 1 || c.root === 0) return [];
+  const key = keyPcs(r.scale);
+  const prev = main[(i - 1 + main.length) % main.length], next = main[(i + 1) % main.length];
+  const ok = (x: Chord) => x.root !== 0 && !isDim(x) && x.root !== prev.root && x.root !== next.root && x.root !== c.root
+    && !dips(c, x, key) && !(falls(prev, x) && dips(prev, x, key)) && main.every((m) => chordKey(m) !== chordKey(x));
   const out: Chord[] = [];
-  const third = c.tones[1];
-  if (!isMinorish(r.scale)) {
-    if (c.degree === 4 && third === 4) out.push(makeChord(5, seventh ? [...QUALITY.min7] : [...QUALITY.min], 4, 'iv'));
-    if (c.degree === 6) out.push(makeChord(8, seventh ? [...QUALITY.maj7] : [...QUALITY.maj], 6, '♭VI'));
-    if (c.degree === 5) out.push(makeChord(10, [...QUALITY.maj], 7, '♭VII'));
-    if (c.degree === 3) out.push(makeChord(3, seventh ? [...QUALITY.maj7] : [...QUALITY.maj], 3, '♭III'));
-    if (c.degree === 2) out.push(makeChord(5, seventh ? [...QUALITY.min7] : [...QUALITY.min], 4, 'iv'));
-  } else {
-    if (c.degree === 5 && third === 3) out.push(makeChord(7, seventh ? [...QUALITY.dom7] : [...QUALITY.maj], 5, 'V'));
-    if (c.degree === 4 && third === 3) out.push(makeChord(5, seventh ? [...QUALITY.dom7] : [...QUALITY.maj], 4, 'IV'));
-    if (c.degree === 6) out.push(makeChord(1, seventh ? [...QUALITY.maj7] : [...QUALITY.maj], 2, '♭II'));
-    if (c.degree === 7 && third === 4) out.push(makeChord(7, seventh ? [...QUALITY.dom7] : [...QUALITY.maj], 5, 'V'));
-    if (c.degree === 3 && third === 4) out.push(makeChord(5, seventh ? [...QUALITY.min7] : [...QUALITY.min], 4, 'iv'));
+  for (const [root, tri, sev, degree, name] of BORROW[isMinorish(r.scale) ? 'minor' : 'major']) {
+    for (const tones of size >= 4 ? [sev, tri] : [tri]) {
+      const x = makeChord(root, [...tones], degree, name + (tones === sev ? (tones === QUALITY.dom7 || tones === QUALITY.min7 ? '7' : 'maj7') : ''));
+      x.borrowed = x.tones.some((t) => !key.has((x.root + t) % 12));
+      if (ok(x)) {
+        out.push(x);
+        break;
+      }
+    }
   }
   return out;
+}
+
+/** In-key relatives a third above or below, for progressions where no borrowed chord fits. */
+function relatives(main: Chord[], i: number, r: Recipe, size: number): Chord[] {
+  const c = main[i];
+  if (c.degree === 1) return [];
+  const key = keyPcs(r.scale);
+  const prev = main[(i - 1 + main.length) % main.length], next = main[(i + 1) % main.length];
+  return [c.degree + 2, c.degree + 5]
+    .map((d) => tame(diatonicChord(r.scale, ((d - 1) % 7) + 1, size), r, size))
+    .filter((x) => x.root !== 0 && !isDim(x) && x.root !== prev.root && x.root !== next.root && x.root !== c.root && !dips(c, x, key));
 }
 
 /** Choose a bass note per chord: the root, unless the third turns a leap of a fourth or more into a step. */
@@ -133,21 +206,19 @@ export function planHarmony(r: Recipe): HarmonyPlan {
   const rot = main.length >= 4 ? 2 : 1;
   const alt = [...main.slice(rot), ...main.slice(0, rot)];
 
-  // Reharmonisation: one borrowed chord (two in long progressions), never the tonic.
+  // Reharmonisation: one chord (two in long progressions) swapped for new colour, never the tonic.
   const reharm: Chord[] = main.map((c) => ({ ...c, bass: undefined, name: c.name.replace('/3', '') }));
   const nominal = size(0);
-  const slots = reharm.flatMap((c, i) => (!c.borrowed && substitutes(c, r, nominal).length ? [i] : []));
-  const count = Math.min(slots.length, main.length >= 6 ? 2 : 1);
-  for (let n = 0; n < count; n++) {
-    const i = slots.splice(Math.floor(rng.next() * slots.length), 1)[0];
-    reharm[i] = rng.pick(substitutes(reharm[i], r, nominal));
-  }
-  if (!count) {
-    const i = reharm.length - 1;
-    reharm[i] = isMinorish(r.scale)
-      ? makeChord(7, nominal >= 4 ? [...QUALITY.dom7] : [...QUALITY.maj], 5, 'V')
-      : makeChord(10, [...QUALITY.maj], 7, '♭VII');
-  }
+  const swap = (find: typeof substitutes) => {
+    const slots = main.flatMap((_, i) => (find(main, i, r, nominal).length ? [i] : []));
+    const count = Math.min(slots.length, main.length >= 6 ? 2 : 1);
+    for (let n = 0; n < count; n++) {
+      const i = slots.splice(Math.floor(rng.next() * slots.length), 1)[0];
+      reharm[i] = rng.pick(find(main, i, r, nominal));
+    }
+    return count;
+  };
+  if (!swap(substitutes)) swap(relatives);
 
   const tonic = diatonicChord(r.scale, 1, size(0));
   const picardy = isMinorish(r.scale) && (r.genre === 'cinematic' || r.genre === 'ambient') && rng.chance(0.4);
@@ -172,6 +243,7 @@ export function planHarmony(r: Recipe): HarmonyPlan {
       const seventh = !calm;
       return makeChord(c.root + 7, seventh ? [...QUALITY.dom7] : [...QUALITY.maj], ((c.degree + 3) % 7) + 1, `V${seventh ? '7' : ''}/${c.name}`);
     },
+    key: keyPcs(r.scale),
   };
 }
 
@@ -204,9 +276,12 @@ export function harmonyTimeline(form: Form, plan: HarmonyPlan, chordBars: number
     const next = form.sections[i + 1];
     if (s.turnaround && next) {
       const target = sectionChords(plan, next)[0];
-      const v = plan.dominantOf(target);
       const lastIdx = chords.length - 1;
-      if (chords[lastIdx].root !== v.root) {
+      const was = chords[lastIdx];
+      // The dominant (or its triad, if the seventh would flatten a note of the chord it replaces), unless that still dips.
+      const v7 = plan.dominantOf(target);
+      const v = [v7, { ...v7, tones: v7.tones.slice(0, 3), name: v7.name.replace('V7', 'V') }].find((x) => !dips(was, x, plan.key));
+      if (v && was.root !== v.root) {
         chords[lastIdx] = v;
         attack[lastIdx] = true;
       }

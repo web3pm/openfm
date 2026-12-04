@@ -85,10 +85,13 @@ export type ChordLike = number | Chord;
 
 const CELLS: Record<Genre, string[]> = {
   // Syncopated mallet/bell riffs: offbeat 8ths, dotted-8th figures, space at the end of the bar.
+  // The last row is sparse: two or three notes, held, for hooks that say more with less.
   house: [
     'x..x..x.....x...', '..x..x....x..x..', '..x.x...x.x..x..', '...x..x...x..x..',
     'x..x...x..x.x...', '..x...x.x...x...', 'x.....x...x..x..', '..x..x..x.......',
     'x..x..x..x..x...', 'x..x..x...x.....', '..x...x...x.x...', 'x.x...x..x......',
+    'x.....x.........', '..x.......x.....', 'x..x......x.....', '......x...x.....',
+    '..x..x..........', 'x.........x.....',
   ],
   // Trance/progressive riffs: more on-grid 8ths, some 16th pickups.
   electronic: [
@@ -111,18 +114,18 @@ const CELL_LIB: Record<Genre, boolean[][]> = Object.fromEntries(
   Object.entries(CELLS).map(([g, cs]) => [g, cs.map((c) => [...c].map((ch) => ch === 'x'))]),
 ) as Record<Genre, boolean[][]>;
 
-type PlanName = 'statement' | 'twice' | 'riff' | 'ostinato' | 'sequence' | 'varied';
+type PlanName = 'statement' | 'twice' | 'riff' | 'ostinato' | 'sequence' | 'varied' | 'breath';
 const PLAN_WEIGHTS: Record<Genre, Record<PlanName, number>> = {
-  house: { statement: 0.15, twice: 0.12, riff: 0.28, ostinato: 0.2, sequence: 0.1, varied: 0.15 },
-  electronic: { statement: 0.18, twice: 0.17, riff: 0.22, ostinato: 0.13, sequence: 0.15, varied: 0.15 },
-  lofi: { statement: 0.3, twice: 0.2, riff: 0.12, ostinato: 0.03, sequence: 0.15, varied: 0.2 },
-  ambient: { statement: 0.35, twice: 0.2, riff: 0.1, ostinato: 0, sequence: 0.15, varied: 0.2 },
-  cinematic: { statement: 0.3, twice: 0.2, riff: 0.1, ostinato: 0, sequence: 0.2, varied: 0.2 },
+  house: { statement: 0.15, twice: 0.1, riff: 0.22, ostinato: 0.1, sequence: 0.08, varied: 0.13, breath: 0.22 },
+  electronic: { statement: 0.18, twice: 0.15, riff: 0.2, ostinato: 0.12, sequence: 0.15, varied: 0.12, breath: 0.08 },
+  lofi: { statement: 0.28, twice: 0.18, riff: 0.12, ostinato: 0.03, sequence: 0.15, varied: 0.16, breath: 0.08 },
+  ambient: { statement: 0.35, twice: 0.2, riff: 0.1, ostinato: 0, sequence: 0.15, varied: 0.2, breath: 0 },
+  cinematic: { statement: 0.3, twice: 0.2, riff: 0.1, ostinato: 0, sequence: 0.2, varied: 0.2, breath: 0 },
 };
 const WALK_PLANS: Partial<Record<PlanName, number>> = { statement: 0.6, sequence: 0.2, varied: 0.2 };
 
-/** What a bar plays: the motif, its varied restatement, a response, or a cadence. */
-type BarKind = 'm' | 'mv' | 'r' | 'cad' | 'mEnd' | 'rEnd';
+/** What a bar plays: the motif, its varied restatement, a response, a cadence, or nothing ('-'). */
+type BarKind = 'm' | 'mv' | 'r' | 'cad' | 'mEnd' | 'rEnd' | '-';
 const PLANS: Record<PlanName, BarKind[]> = {
   statement: ['m', 'r', 'm', 'cad'], // call, answer, call, resolve
   twice: ['m', 'm', 'r', 'cad'], // say it twice, then extend and resolve
@@ -130,6 +133,7 @@ const PLANS: Record<PlanName, BarKind[]> = {
   ostinato: ['m', 'm', 'm', 'mEnd'], // one-bar riff over moving chords
   sequence: ['m', 'm', 'm', 'cad'], // the motif stepping down (or up) each bar
   varied: ['m', 'r', 'mv', 'cad'], // call, answer, the call with a new ending, resolve
+  breath: ['m', '-', 'r', '-'], // call, space, answer, space: less is more (developing phrases resolve in bar 4)
 };
 /** Per-bar transposition, in multiples of the hook's sequence step. */
 const SEQ: Partial<Record<PlanName, number[]>> = { sequence: [0, 1, 2, 0] };
@@ -137,7 +141,7 @@ const SEQ: Partial<Record<PlanName, number[]>> = { sequence: [0, 1, 2, 0] };
 /** The melody's character: how it moves. Chosen per track, before candidates compete. */
 export type Character = 'line' | 'pedal' | 'arpeggio' | 'pulse' | 'wide' | 'long';
 const CHARACTER_WEIGHTS: Record<Genre, Partial<Record<Character, number>>> = {
-  house: { line: 0.24, pedal: 0.24, arpeggio: 0.18, pulse: 0.14, wide: 0.1, long: 0.1 },
+  house: { line: 0.24, pedal: 0.2, arpeggio: 0.14, pulse: 0.08, wide: 0.1, long: 0.24 },
   electronic: { line: 0.2, pedal: 0.2, arpeggio: 0.28, pulse: 0.14, wide: 0.12, long: 0.06 },
   lofi: { line: 0.38, pedal: 0.12, arpeggio: 0.2, wide: 0.1, long: 0.2 },
   ambient: { line: 0.45, wide: 0.2, long: 0.35 },
@@ -497,7 +501,8 @@ export class Melody {
     let cellA: boolean[], cellB: boolean[];
     if (mode === 'hook') {
       const lib = CELL_LIB[genre];
-      const target = 2.5 + d * 4.5 + prof.onsets + this.onsetJitter;
+      // House hooks sit lower: a few well-placed notes over a busy groove carry further than a chatty line.
+      const target = (genre === 'house' ? 1.5 + d * 3.5 : 2.5 + d * 4.5) + prof.onsets + this.onsetJitter;
       const w = lib.map((c) => Math.exp(-Math.abs(onsets(c) - target) / 2));
       cellA = mutateCell(rng, pickW(rng, lib, w), lib);
       cellB = rng.chance(0.3) ? cellA : mutateCell(rng, pickW(rng, lib, w), lib);
@@ -692,6 +697,7 @@ export class Melody {
       let cell: boolean[], ks: number[];
       // Developing phrases always close their last bar; ostinato B and C vary their second bar.
       const k2 = dev && bar === 3 ? 'cad' : dev && h.plan === 'ostinato' && bar === 1 ? 'r' : kind;
+      if (k2 === '-') return; // a bar of space; the next bar picks up from the last note
       const seq = (SEQ[h.plan]?.[bar] ?? 0) * h.seqStep;
       if (k2 === 'm' || k2 === 'mEnd' || k2 === 'mv') {
         let rel = k2 === 'mv' ? h.motifVar : h.motif;
