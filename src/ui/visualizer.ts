@@ -1,3 +1,5 @@
+import { pointer } from './pointer';
+
 /**
  * The player "orb": layered, softly deforming gradient blobs that breathe with
  * the music's loudness and drift slowly. Deliberately calm: it never flickers
@@ -93,10 +95,13 @@ export class Visualizer {
       { color: c1, r: 0.66, speed: 0.23, phase: 4.2, wob: 0.14 },
       { color: '#ffffff', r: 0.34, speed: -0.3, phase: 1.3, wob: 0.18 },
     ];
+    // The orb leans gently towards the pointer: inner layers more, like depth.
+    const ptr = pointer();
     for (const [bi, b] of blobs.entries()) {
       const R = base * b.r * (1 + this.level * 0.22 + this.bass * 0.08);
-      const ox = Math.cos(this.time * b.speed * 2 + b.phase) * base * 0.06;
-      const oy = Math.sin(this.time * b.speed * 1.7 + b.phase) * base * 0.06;
+      const lean = base * 0.09 * (1.15 - b.r);
+      const ox = Math.cos(this.time * b.speed * 2 + b.phase) * base * 0.06 + ptr.x * lean;
+      const oy = Math.sin(this.time * b.speed * 1.7 + b.phase) * base * 0.06 + ptr.y * lean;
       const grad = ctx.createRadialGradient(cx + ox, cy + oy, 0, cx + ox, cy + oy, R * 1.25);
       const alpha = bi === 3 ? 0.18 + this.level * 0.2 : 0.42;
       grad.addColorStop(0, hexA(b.color, alpha));

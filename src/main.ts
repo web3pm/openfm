@@ -9,6 +9,7 @@ import {
   DEFAULT_SETTINGS, loadLibrary, loadSettings, recipeId, saveLibrary, saveSettings, type LibraryItem,
 } from './storage';
 import { Visualizer } from './ui/visualizer';
+import { onPointer } from './ui/pointer';
 
 // ------------------------------------------------------------------ utils --
 const $ = <T extends HTMLElement = HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector(sel) as T;
@@ -91,7 +92,7 @@ function renderMoods() {
     const rate = id === 'deep-work' ? 18 : id === 'energize' ? 20 : id === 'creative' ? 10 : id === 'relax' ? 9 : id === 'meditate' ? 6 : id === 'sleep' ? 2 : 16;
     return `<button class="mood" data-mood="${id}" style="--c1:${m.colors[0]};--c2:${m.colors[1]};--c3:${m.colors[2]}">
       <span class="icon"><svg viewBox="0 0 24 24"><path d="${m.icon}"/></svg></span>
-      <span class="band">${BAND_SYMBOL[m.band]} <span class="bname">${m.band} · </span>${rate} Hz</span>
+      <span class="band" title="${m.band} band">${BAND_SYMBOL[m.band]} ${rate} Hz</span>
       <span><h3>${m.label}</h3><p>${m.tagline}</p></span>
       <span class="go">${PLAY_ICON}</span>
     </button>`;
@@ -101,7 +102,7 @@ function renderMoods() {
 function renderLibrary() {
   const el = $('#library');
   if (!library.length) {
-    el.innerHTML = `<div class="empty">Tracks you save (♡ in the player) or create from a vibe show up here.<br/>They're stored only in this browser.</div>`;
+    el.innerHTML = `<div class="empty">Tracks you save (♡) or create show up here.</div>`;
     return;
   }
   const curId = current ? recipeId(current) : '';
@@ -120,8 +121,7 @@ function renderLibrary() {
 function renderStyles() {
   const opts: (Genre | 'auto')[] = ['auto', 'house', 'electronic', 'ambient', 'lofi', 'cinematic'];
   $('#styles').innerHTML = opts.map((g) => `<button role="radio" data-action="style" data-genre="${g}" aria-checked="${settings.preferredGenre === g}">${g === 'auto' ? 'Auto' : GENRE_LABEL[g]}</button>`).join('');
-  const hint = settings.preferredGenre === 'auto' ? 'Each mood uses its own best-fitting sound.' : `Every mood plays ${GENRE_LABEL[settings.preferredGenre]}. Sleep & Meditate stay drum-free.`;
-  $('#style-hint').textContent = hint;
+  $('#styles').title = settings.preferredGenre === 'auto' ? 'Each mood uses its own best-fitting sound' : `Every mood plays ${GENRE_LABEL[settings.preferredGenre]} (Sleep and Meditate stay drum-free)`;
 }
 
 function renderGenres() {
@@ -132,6 +132,14 @@ function renderGenres() {
 // ----------------------------------------------------------------- player --
 const player = $('#player');
 const mini = $('#mini');
+// The background clouds lean a little with the pointer.
+const aurora = $('.aurora');
+onPointer((x, y, p) => {
+  aurora.style.setProperty('--mx', x.toFixed(4));
+  aurora.style.setProperty('--my', y.toFixed(4));
+  aurora.style.setProperty('--mp', p.toFixed(3));
+});
+
 const visualizer = new Visualizer($<HTMLCanvasElement>('#orb'), () => engine.analyser, () => engine.playing);
 
 function openPlayer() {
@@ -411,9 +419,10 @@ function openCreate(tab = 'describe') {
 function syncCreateState() {
   const hasKey = !!settings.apiKey;
   $('#gen-claude').toggleAttribute('disabled', false);
+  $('#create-dialog').classList.toggle('keyed', hasKey);
   $('#gen-hint').innerHTML = hasKey
     ? `Uses your API key with <code>${esc(settings.model)}</code>. A track costs roughly a cent.`
-    : `No API key? <b>Copy the prompt</b>, paste it into ChatGPT, Claude or any AI, then paste its reply in the <a href="#" data-goto="paste">Paste recipe</a> tab. Or add a key in <a href="#" data-goto="settings">Settings</a>.`;
+    : `Have an Anthropic API key? Add it in <a href="#" data-goto="settings">Settings</a> to generate here in one click.`;
 }
 
 const EXAMPLES = [
@@ -640,10 +649,9 @@ engine.setAutoAdvance(settings.autoAdvance);
 });
 
 $('#gen-claude').addEventListener('click', () => void generateFromVibe());
-$('#copy-prompt').addEventListener('click', () => {
-  void copy(promptForVibe($<HTMLTextAreaElement>('#vibe').value), 'Prompt copied. Paste it into your AI');
-  $('#gen-hint').innerHTML = 'Paste it into any AI chat, then paste the JSON reply into the <a href="#" data-goto="paste">Paste recipe</a> tab.';
-});
+const copyPrompt = () => void copy(promptForVibe($<HTMLTextAreaElement>('#vibe').value), 'Prompt copied. Paste it into your AI chat');
+$('#copy-prompt').addEventListener('click', copyPrompt);
+$('#copy-prompt-alt').addEventListener('click', copyPrompt);
 $('#vibe').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void generateFromVibe();
 });

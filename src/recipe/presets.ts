@@ -16,37 +16,37 @@ export interface MoodInfo {
 
 export const MOOD_INFO: Record<Mood, MoodInfo> = {
   focus: {
-    id: 'focus', label: 'Focus', tagline: 'Steady beta-band pulses for sustained attention',
+    id: 'focus', label: 'Focus', tagline: 'Steady, sustained attention',
     band: 'beta', defaultGenre: 'electronic', colors: ['#4f46e5', '#06b6d4', '#0f172a'],
     icon: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm0 4a6 6 0 1 1 0 12 6 6 0 0 1 0-12Zm0 4a2 2 0 1 0 0 4 2 2 0 0 0 0-4Z',
   },
   'deep-work': {
-    id: 'deep-work', label: 'Deep Work', tagline: 'High-intensity modulation for hard problems',
+    id: 'deep-work', label: 'Deep Work', tagline: 'Intense focus for hard problems',
     band: 'beta', defaultGenre: 'electronic', colors: ['#7c3aed', '#db2777', '#111827'],
     icon: 'M13 2 4 14h6l-1 8 9-12h-6l1-8Z',
   },
   creative: {
-    id: 'creative', label: 'Creative Flow', tagline: 'Alpha-band shimmer for open, associative thinking',
+    id: 'creative', label: 'Creative Flow', tagline: 'Open, wandering thinking',
     band: 'alpha', defaultGenre: 'lofi', colors: ['#f59e0b', '#ec4899', '#1e1b4b'],
     icon: 'M12 2l2.4 6.6L21 11l-6.6 2.4L12 20l-2.4-6.6L3 11l6.6-2.4L12 2Z',
   },
   relax: {
-    id: 'relax', label: 'Relax', tagline: 'Gentle alpha waves to unwind without drifting off',
+    id: 'relax', label: 'Relax', tagline: 'Unwind without drifting off',
     band: 'alpha', defaultGenre: 'ambient', colors: ['#10b981', '#3b82f6', '#0b1324'],
     icon: 'M2 15c3 0 3-3 6-3s3 3 6 3 3-3 6-3M2 19c3 0 3-3 6-3s3 3 6 3 3-3 6-3M12 3v5',
   },
   meditate: {
-    id: 'meditate', label: 'Meditate', tagline: 'Slow theta drones for stillness and breath',
+    id: 'meditate', label: 'Meditate', tagline: 'Stillness and breath',
     band: 'theta', defaultGenre: 'cinematic', colors: ['#14b8a6', '#8b5cf6', '#0a0f1f'],
     icon: 'M12 3a3 3 0 1 1 0 6 3 3 0 0 1 0-6Zm-7 15c2-3 4.5-5 7-5s5 2 7 5M4 21h16',
   },
   sleep: {
-    id: 'sleep', label: 'Sleep', tagline: 'Delta-band swells that fade into the dark',
+    id: 'sleep', label: 'Sleep', tagline: 'Drift off into the dark',
     band: 'delta', defaultGenre: 'ambient', colors: ['#1e40af', '#6d28d9', '#020617'],
     icon: 'M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z',
   },
   energize: {
-    id: 'energize', label: 'Energize', tagline: 'Driving rhythm and bright gamma-edge pulses',
+    id: 'energize', label: 'Energize', tagline: 'Drive and momentum',
     band: 'beta', defaultGenre: 'electronic', colors: ['#ef4444', '#f97316', '#1c0a0a'],
     icon: 'M3 12h4l3-8 4 16 3-8h4',
   },
