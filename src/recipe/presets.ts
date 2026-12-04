@@ -1,5 +1,6 @@
 import { Rng } from '../audio/rng';
-import { NOTE_NAMES, PROGRESSIONS, type ScaleName } from '../audio/theory';
+import { NOTE_NAMES, type ScaleName } from '../audio/theory';
+import { pickProgression } from './progressions';
 import type { ArpTimbre, Band, DrumStyle, Genre, LeadTimbre, Mood, PadTimbre, Recipe, Texture } from './schema';
 
 export interface MoodInfo {
@@ -62,7 +63,6 @@ export const GENRE_LABEL: Record<Genre, string> = {
 interface MoodProfile {
   tempo: [number, number];
   scales: ScaleName[];
-  progressions: keyof typeof PROGRESSIONS | (keyof typeof PROGRESSIONS)[];
   chordBars: number[];
   brightness: [number, number];
   density: [number, number];
@@ -76,37 +76,37 @@ interface MoodProfile {
 
 const PROFILES: Record<Mood, MoodProfile> = {
   focus: {
-    tempo: [104, 118], scales: ['dorian', 'minor', 'mixolydian', 'major'], progressions: ['minor', 'static'], chordBars: [2],
+    tempo: [104, 118], scales: ['dorian', 'minor', 'mixolydian', 'major'], chordBars: [2],
     brightness: [0.45, 0.65], density: [0.5, 0.7], space: [0.3, 0.5], evolution: [0.2, 0.35], intensity: 0.55, rate: 16,
     textures: ['none', 'none', 'rain'], allowDrums: true,
   },
   'deep-work': {
-    tempo: [116, 126], scales: ['minor', 'dorian', 'phrygian'], progressions: ['minor', 'static'], chordBars: [2, 4],
+    tempo: [116, 126], scales: ['minor', 'dorian', 'phrygian'], chordBars: [2, 4],
     brightness: [0.4, 0.6], density: [0.6, 0.85], space: [0.25, 0.4], evolution: [0.15, 0.3], intensity: 0.75, rate: 18,
     textures: ['none'], allowDrums: true,
   },
   creative: {
-    tempo: [84, 98], scales: ['lydian', 'major', 'dorian', 'pentatonic'], progressions: ['major', 'minor'], chordBars: [1, 2],
+    tempo: [84, 98], scales: ['lydian', 'major', 'dorian', 'pentatonic'], chordBars: [1, 2],
     brightness: [0.5, 0.75], density: [0.4, 0.6], space: [0.45, 0.65], evolution: [0.45, 0.65], intensity: 0.45, rate: 10,
     textures: ['vinyl', 'rain', 'none'], allowDrums: true,
   },
   relax: {
-    tempo: [68, 80], scales: ['pentatonic', 'major', 'lydian', 'mixolydian'], progressions: ['major', 'static'], chordBars: [2, 4],
+    tempo: [68, 80], scales: ['pentatonic', 'major', 'lydian', 'mixolydian'], chordBars: [2, 4],
     brightness: [0.35, 0.55], density: [0.25, 0.45], space: [0.6, 0.8], evolution: [0.4, 0.6], intensity: 0.35, rate: 9,
     textures: ['ocean', 'rain', 'wind'], allowDrums: true,
   },
   meditate: {
-    tempo: [56, 66], scales: ['dorian', 'minorPentatonic', 'lydian', 'pentatonic'], progressions: 'static', chordBars: [4],
+    tempo: [56, 66], scales: ['dorian', 'minorPentatonic', 'lydian', 'pentatonic'], chordBars: [4],
     brightness: [0.25, 0.45], density: [0.15, 0.3], space: [0.75, 0.95], evolution: [0.3, 0.5], intensity: 0.4, rate: 6,
     textures: ['wind', 'ocean', 'fire'], allowDrums: false,
   },
   sleep: {
-    tempo: [48, 58], scales: ['major', 'pentatonic', 'lydian', 'minor'], progressions: 'static', chordBars: [4],
+    tempo: [48, 58], scales: ['major', 'pentatonic', 'lydian', 'minor'], chordBars: [4],
     brightness: [0.12, 0.28], density: [0.1, 0.2], space: [0.8, 1], evolution: [0.2, 0.35], intensity: 0.3, rate: 2,
     textures: ['rain', 'ocean', 'fire'], allowDrums: false,
   },
   energize: {
-    tempo: [124, 132], scales: ['mixolydian', 'minor', 'dorian', 'major'], progressions: ['major', 'minor'], chordBars: [1, 2],
+    tempo: [124, 132], scales: ['mixolydian', 'minor', 'dorian', 'major'], chordBars: [1, 2],
     brightness: [0.6, 0.85], density: [0.7, 0.9], space: [0.25, 0.4], evolution: [0.35, 0.5], intensity: 0.6, rate: 20,
     textures: ['none'], allowDrums: true,
   },
@@ -167,12 +167,6 @@ export function generateRecipe(mood: Mood, genre: Genre, seed: number): Recipe {
   const rng = new Rng(seed);
 
   const scale = rng.pick(p.scales);
-  const progBanks = Array.isArray(p.progressions) ? p.progressions : [p.progressions];
-  const minorish = ['minor', 'dorian', 'phrygian', 'harmonicMinor', 'minorPentatonic'].includes(scale);
-  const bank = progBanks.includes('static') && (progBanks.length === 1 || rng.chance(0.3))
-    ? 'static'
-    : minorish && progBanks.includes('minor') ? 'minor' : progBanks.includes('major') ? 'major' : progBanks[0];
-  const progression = [...rng.pick(PROGRESSIONS[bank])];
 
   let drums = rng.pick(g.drums);
   if (!p.allowDrums) drums = 'none';
@@ -203,7 +197,8 @@ export function generateRecipe(mood: Mood, genre: Genre, seed: number): Recipe {
   if (genre === 'house') {
     // House lives in a narrow tempo pocket and leans melancholic.
     if (p.allowDrums) tempo = mood === 'relax' ? rng.int(108, 114) : mood === 'energize' ? rng.int(123, 126) : rng.int(118, 123);
-    finalScale = rng.pick(['minor', 'dorian', 'dorian', 'phrygian', 'minor'] as const);
+    // Mostly natural minor (home of the loops house uses most), dorian for its deep-house colour, a little phrygian.
+    finalScale = rng.pick(['minor', 'minor', 'minor', 'minor', 'minor', 'minor', 'minor', 'minor', 'dorian', 'dorian', 'dorian', 'dorian', 'phrygian'] as const);
     if (!calm) {
       finalBass = 'groove';
       arpPattern = rng.chance(0.65) ? 'chords' : rng.pick(['updown', 'pulse'] as const);
@@ -216,6 +211,8 @@ export function generateRecipe(mood: Mood, genre: Genre, seed: number): Recipe {
       finalLead = 'none';
     }
   }
+  // The progression is chosen for the final mode, so every degree lands on the chord it was written for.
+  const progression = pickProgression(finalScale, genre, mood, rng);
   const title = trackName(new Rng(seed).fork(17 + Object.keys(PROFILES).indexOf(mood)));
 
   return {

@@ -87,10 +87,11 @@ src/
     groove.ts       Syncopation measure, kick-aware basslines, approach notes, drum accents and ghost notes
     analysis.ts     Music metrics from the sequencer's events (used by tests and `npm run metrics`)
     instruments.ts  Synth voices: pads, bass, pluck/FM-bell/mallet arps, FM keys, flute, drum kit with congas, risers, noise textures
-    theory.ts       Scales, chords (with explicit pitch content), voice leading, progressions
+    theory.ts       Scales, chords (with explicit pitch content), voice leading
   recipe/
     schema.ts       Recipe type, lenient normaliser, tempo-synced neural rate
     presets.ts      Mood and genre profiles → deterministic recipe generator
+    progressions.ts Weighted chord progressions per mode, anchored in the loops real tracks in each genre use most
     parse.ts        Extract recipes from chat replies, JSON or share links
   ai/claude.ts      Optional in-browser Claude call (lazy-loaded)
   ui/visualizer.ts  The orb

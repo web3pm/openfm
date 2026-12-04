@@ -79,33 +79,6 @@ export function voiceLead(chord: number[], center: number): number[] {
     .sort((a, b) => a - b);
 }
 
-/** Common progressions (1-based degrees), grouped by feel. */
-export const PROGRESSIONS: Record<'minor' | 'major' | 'static', readonly (readonly number[])[]> = {
-  minor: [
-    [1, 6, 3, 7],
-    [1, 4, 6, 5],
-    [1, 7, 6, 7],
-    [1, 6, 4, 5],
-    [1, 4, 1, 6],
-    [6, 7, 1, 1],
-  ],
-  major: [
-    [1, 5, 6, 4],
-    [1, 4, 6, 5],
-    [4, 1, 5, 6],
-    [1, 6, 4, 5],
-    [1, 3, 4, 4],
-    [6, 4, 1, 5],
-  ],
-  static: [
-    [1, 1, 4, 4],
-    [1, 4, 1, 4],
-    [1, 1, 1, 6],
-    [1, 2, 1, 2],
-    [1, 5, 1, 4],
-  ],
-};
-
 // ---------------------------------------------------------------------------
 // Chords as pitch content. Scale degrees alone can't express borrowed chords
 // (♭VI, iv in major), secondary dominants or added ninths, so harmony is
